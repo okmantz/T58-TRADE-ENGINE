@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8">
+<!-- Headless page used by the Android floating button. -->
+<script src="js/engine.js"></script><script src="js/strategy.js"></script><script src="js/vision.js"></script>
+<script src="js/overlay.js"></script><script src="js/store.js"></script>
+<script>
+function scan(dataUrl, tf, newsClear) {
+  const img = new Image();
+  img.onload = () => {
+    try {
+      T58.store.load();
+      const d = T58.store.get();
+      if (tf) d.profile.tf = tf;
+      const today = T58.ny(Date.now()).day;
+      if (newsClear) d.newsOk = today;
+      T58.store.save();
+      const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+      const r = T58.vision.read(g.getImageData(0, 0, c.width, c.height), d.crop, d.colors);
+      if (r.bars.length < 30 || r.quality < 0.6)
+        return Android.result(JSON.stringify({ verdict: 'WAIT', reason: 'Chart unclear: ' + r.bars.length + ' candles read. Show a candlestick chart and zoom to 60+ candles.', shapes: [] }));
+      const bars = T58.stamp(r.bars, d.profile.tf, Date.now()), { A, E } = T58.run(bars, {});
+      const x = (i) => i < r.xs.length ? r.xs[i] : r.xs[r.xs.length - 1] + (i - r.xs.length + 1) * r.pitch;
+      const shapes = T58.overlay.build(A, E, d, { x, y: (v) => img.height - v, right: img.width * (1 - d.crop.r), unit: img.width / 420 });
+      Android.result(JSON.stringify({ verdict: E.verdict, grade: E.grade, tf: d.profile.tf, instrument: d.profile.instrument,
+        passed: E.passed, total: E.total, reason: E.reason, shapes }));
+    } catch (e) { Android.result(JSON.stringify({ verdict: 'WAIT', reason: 'Could not analyze: ' + e.message, shapes: [] })); }
+  };
+  img.src = dataUrl;
+}
+</script>
