@@ -84,7 +84,7 @@ public class OverlayService extends Service {
     private int[] lastGrid = null;
     private int stableTicks = 0;
     private boolean moving = false, follow = true;
-    private long quietUntil = 0;
+    private long quietUntil = 0, movingSince = 0;
     private static final int GRID_COLS = 27, GRID_ROWS = 48;
     private final Runnable motion = this::watchMotion;
 
@@ -411,36 +411,66 @@ public class OverlayService extends Service {
 
     private void watchMotion() {
         if (busy || editor != null || (drawing == null && !moving)) return;
+        long nowMs = System.currentTimeMillis();
         Image img = null;
         try { img = reader.acquireLatestImage(); } catch (Exception ignored) { }
+        boolean still;
         if (img != null) {
             int[] g;
-            try { g = grid(img); } finally { img.close(); }
-            if (lastGrid != null && System.currentTimeMillis() > quietUntil) {
-                int changed = 0;
-                for (int i = 0; i < g.length; i++) if (Math.abs(g[i] - lastGrid[i]) > 6) changed++;
-                if (changed > g.length * 0.05) {
-                    // the chart moved under the drawing: take it down now, read again once it stops
-                    moving = true; stableTicks = 0;
-                    if (drawing != null) { windows.removeView(drawing); drawing = null; }
-                } else if (moving && ++stableTicks >= 2) {
-                    moving = false; lastGrid = null;
-                    scan();
-                    return;
-                }
+            try { g = grid(img, ownWindows()); } finally { img.close(); }
+            if (lastGrid == null || nowMs <= quietUntil) { lastGrid = g; main.postDelayed(motion, 450); return; }
+            int changed = 0, used = 0;
+            for (int i = 0; i < g.length; i++) {
+                if (g[i] < 0 || lastGrid[i] < 0) continue; // under T58's own panel or bubble
+                used++;
+                if (Math.abs(g[i] - lastGrid[i]) > 6) changed++;
             }
             lastGrid = g;
+            still = changed <= Math.max(1, used) * 0.05;
+            if (!still) {
+                // the chart moved under the drawing: take it down now, read again once it stops
+                if (!moving) movingSince = nowMs;
+                moving = true; stableTicks = 0;
+                if (drawing != null) { windows.removeView(drawing); drawing = null; }
+            }
+        } else {
+            // no new frame means nothing on screen changed
+            still = true;
+        }
+        if (moving && (still ? ++stableTicks >= 2 : nowMs - movingSince > 6000)) {
+            // stopped moving (or keeps changing, e.g. a live video): read the chart again
+            moving = false; lastGrid = null; stableTicks = 0;
+            scan();
+            return;
         }
         main.postDelayed(motion, 450);
     }
 
+    /** Screen rectangles of T58's own windows (panel, bubble), left out of the motion check. */
+    private int[][] ownWindows() {
+        java.util.ArrayList<int[]> out = new java.util.ArrayList<>();
+        for (View v : new View[]{panel, bubble}) {
+            if (v == null || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) continue;
+            int[] at = new int[2];
+            v.getLocationOnScreen(at);
+            int pad = dp(6);
+            out.add(new int[]{at[0] - pad, at[1] - pad, at[0] + v.getWidth() + pad, at[1] + v.getHeight() + pad});
+        }
+        return out.toArray(new int[0][]);
+    }
+
     /** Average brightness of a coarse grid of screen cells (the status bar is skipped: its clock changes). */
-    private int[] grid(Image img) {
+    private int[] grid(Image img, int[][] skip) {
         Image.Plane pl = img.getPlanes()[0];
         ByteBuffer b = pl.getBuffer();
         int rs = pl.getRowStride(), ps = pl.getPixelStride(), top = (int) (height * 0.06), limit = b.limit();
         int[] g = new int[GRID_COLS * GRID_ROWS];
         for (int r = 0; r < GRID_ROWS; r++) for (int c = 0; c < GRID_COLS; c++) {
+            int cx0 = c * width / GRID_COLS, cx1 = (c + 1) * width / GRID_COLS;
+            int cy0 = top + r * (height - top) / GRID_ROWS, cy1 = top + (r + 1) * (height - top) / GRID_ROWS;
+            boolean own = false;
+            for (int[] k : skip) if (cx0 < k[2] && cx1 > k[0] && cy0 < k[3] && cy1 > k[1]) { own = true; break; }
+            if (own) { g[r * GRID_COLS + c] = -1; continue; }
             int sum = 0, n = 0;
             for (int ky = 0; ky < 4; ky++) for (int kx = 0; kx < 4; kx++) {
                 int x = (int) ((c + (kx + 0.5) / 4.0) * width / GRID_COLS);
@@ -536,7 +566,7 @@ public class OverlayService extends Service {
         boolean clearNews = r.optBoolean("newsClear");
         row.addView(chip(clearNews ? "News ✓" : "News clear?", () -> { news = !clearNews; rescan(); }));
         boolean full = "full".equals(r.optString("view"));
-        row.addView(chip(full ? "Clean view" : "All layers", () -> { view = full ? "clean" : "full"; rescan(); }));
+        row.addView(chip(full ? "Strategy view" : "All layers", () -> { view = full ? "clean" : "full"; rescan(); }));
         row.addView(chip("Area", this::pickArea));
         row.addView(chip("Prices", this::pickPrices));
         if (t != null) row.addView(chip("🔔 Alert at entry", () -> engine.evaluateJavascript("armEntry()", v -> {

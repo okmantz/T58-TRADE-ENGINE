@@ -289,7 +289,7 @@
       if (P && scan.kind === 'image') { const s = scaleOf(), last = scan.bars[scan.bars.length - 1].c;
         h += `<p class="mute center">${s.manual ? 'Prices set by you' : `Price scale read from ${s.n} axis labels`} · last price <b>${P(last)}</b>. Check it matches your chart (read from pixels, so confirm levels on your platform before ordering).</p>`; }
     }
-    h += `<div class="row between tools"><div class="seg"><button data-act="view" data-v="clean" class="${d.view !== 'full' ? 'on' : ''}">Clean</button><button data-act="view" data-v="full" class="${d.view === 'full' ? 'on' : ''}">All layers</button></div>
+    h += `<div class="row between tools"><div class="seg"><button data-act="view" data-v="clean" class="${d.view !== 'full' ? 'on' : ''}">Strategy</button><button data-act="view" data-v="full" class="${d.view === 'full' ? 'on' : ''}">All layers</button></div>
       <div class="row"><button class="sm" data-act="zoom">Zoom</button>${scan.kind === 'image' ? '<button class="sm" data-act="cal">Set prices</button>' + (location.protocol === 'file:' ? '' : '<button class="sm" data-act="save-img">Save</button>') : ''}</div></div>
       <div class="chartwrap" id="wrap"><canvas id="chart"></canvas></div>`;
     if (E) h += readCards(r, P) + `<div class="card"><h2>Checklist</h2>${E.rules.map(x => `<div class="rule ${x.status}"><i>${{ pass: '✓', fail: '✕', wait: '…', na: '–' }[x.status]}</i><div>${esc(x.name)}${x.required ? '' : ' <span class="mute">(bonus)</span>'}<small>${esc(x.note)}</small></div></div>`).join('')}</div>`;

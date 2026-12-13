@@ -48,6 +48,32 @@
       rules: { orbRange: 'req', orbBreak: 'req', orbFresh: 'req', window: 'req', news: 'req', emacross: 'bonus', trend200: 'bonus', rsi: 'bonus' },
       minRR: 2, from: '09:30', to: '11:30' }
   ];
+  /* Every strategy draws its own indicator on the chart: the parts of the market it reads.
+     m15pro is the SMC Structure Suite (tradingview/t58_smc_suite.pine): swing structure with HH/HL/LH/LL,
+     BOS / CHoCH, bias-aligned order blocks, FVGs, sessions, PDH/PDL/PWH/PWL with sweeps, the dealing
+     range's 50% line and the multi-timeframe structure dashboard. */
+  const STUDIES = {
+    m15pro: { name: 'SMC Structure Suite', layers: ['structure', 'ob', 'fvg', 'liquidity', 'sessions', 'pd', 'dash'] },
+    sweep: { name: 'Session Sweep', layers: ['sessions', 'liquidity', 'events', 'ob', 'fvg', 'dash'] },
+    emapb: { name: 'EMA Pullback', layers: ['ema', 'ob', 'fvg', 'dash'] },
+    orb: { name: 'Opening Range', layers: ['ema'] },
+    dtr: { name: 'DTR levels', layers: ['events'] }
+  };
+  /* your own strategies: built from the rules you switched on */
+  function studyOf(S) {
+    if (!S) return { name: '', layers: [] };
+    if (STUDIES[S.id]) return STUDIES[S.id];
+    if (S.type === 'orb') return STUDIES.orb;
+    if (S.type === 'dtr') return STUDIES.dtr;
+    const on = (k) => S.rules && S.rules[k] && S.rules[k] !== 'off', L = new Set();
+    if (on('bias') || on('trigger')) { L.add('structure'); L.add('dash'); }
+    if (on('zone') || on('aoi')) { L.add('ob'); L.add('fvg'); }
+    if (on('aoi') || on('sweep')) { L.add('liquidity'); L.add('sessions'); }
+    if (on('pd')) L.add('pd');
+    if (on('fib')) L.add('fib');
+    if (on('ema') || on('emacross') || on('trend200')) L.add('ema');
+    return { name: S.name + ' indicator', layers: [...L] };
+  }
   const hm = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
 
   function inWindow(s, now) { const m = T.ny(now).min, a = hm(s.from), b = hm(s.to); return a <= b ? m >= a && m < b : m >= a || m < b; }
@@ -139,11 +165,14 @@
 
     /* entry zone: nearest live OB/FVG on the correct side */
     const zones = [...A.obs.map(z => ({ ...z, kind: 'OB' })), ...A.fvgs.map(z => ({ ...z, kind: 'FVG' }))]
-      .filter(z => z.dir === guess && z.dead === null && fresh(z.born, 120) && (z.top - z.bot) < 4 * a &&
+      .filter(z => z.dir === guess && z.dead === null && fresh(z.born, 200) && (z.top - z.bot) < 4 * a &&
         (guess === 1 ? z.bot < last.c : z.top > last.c));
     const dist = (z) => guess === 1 ? Math.max(0, last.c - z.top) : Math.max(0, z.bot - last.c);
     zones.sort((x, y) => (dist(x) - dist(y)) || ((y.kind === 'OB') - (x.kind === 'OB')) || (y.born - x.born));
-    const zone = zones.find(z => dist(z) < 6 * a) || null;
+    /* a zone close to price (and recent) can be traded; a farther one is still the level to watch,
+       so the plan is drawn as WATCH with its entry, stop and target, but it can never be a signal */
+    const near = zones.find(z => dist(z) < 6 * a && fresh(z.born, 120)) || null;
+    const zone = near || zones.find(z => dist(z) < 20 * a) || null;
 
     let plan = null;
     const look = b.slice(Math.max(0, n - 150));
@@ -160,7 +189,7 @@
       if (risk > 0) {
         const sw = [...A.main.swings].reverse().find(s => s.high === (guess === 1) && (s.price - entry) * guess > 0);
         plan = { dir: guess, entry, stop, target, risk, rr: Math.max(0, reward / risk), partial: entry + (target - entry) / 2,
-          breakeven: sw ? sw.price : null, zone, market: dist(zone) === 0 };
+          breakeven: sw ? sw.price : null, zone, market: dist(zone) === 0, far: !near, away: dist(zone) / a };
       }
     }
 
@@ -172,7 +201,7 @@
     if (!dir) set('bias', 'wait', 'Scan the M15 chart first, or set the bias manually');
     else set('bias', 'pass', `${dir === 1 ? 'Bullish' : 'Bearish'} from ${biasSrc}${ctx.tf === '15' ? ' · ' + T.phase(A.main) : ''}`);
 
-    const strong = zone && zone.kind === 'OB' && zone.strong;
+    const strong = near && near.kind === 'OB' && near.strong;
     set('aoi', sweep || strong ? 'pass' : 'fail', sweep ? `${setupTag(sweep, ctx.now)}` : strong ? 'Strong order block' : 'No sweep or strong POI');
     set('sweep', !ctx.timed ? 'wait' : sweep ? 'pass' : 'fail', sweep ? setupTag(sweep, ctx.now) : 'No recent session sweep');
 
@@ -180,7 +209,8 @@
     else set('trigger', trigger ? 'pass' : 'fail', trigger ? `${trigger.type} ${n - 1 - trigger.i} candles ago` : 'No fresh break in bias direction');
 
     if (usesBias && ctx.tf === '15') set('zone', 'wait', 'Refine the entry on M1–M5');
-    else set('zone', zone ? 'pass' : 'fail', zone ? `${zone.kind}${zone.strong ? ' (strong)' : ''} · ${plan && plan.market ? 'price is in it' : 'waiting for retrace'}` : 'No live zone nearby');
+    else set('zone', near ? 'pass' : 'fail', near ? `${zone.kind}${zone.strong ? ' (strong)' : ''} · ${plan && plan.market ? 'price is in it' : 'waiting for retrace'}` :
+      zone ? `Nearest ${zone.kind} is ${(dist(zone) / a).toFixed(1)} ATR away: watch it` : 'No live zone nearby');
 
     set('rr', plan && plan.rr >= S.minRR ? 'pass' : 'fail', plan ? `1:${plan.rr.toFixed(1)} (need 1:${S.minRR})` : 'No trade plan yet');
     set('window', inWindow(S, ctx.now) ? 'pass' : 'fail', `${S.from}–${S.to} ET`);
@@ -204,7 +234,7 @@
     const req = rules.filter(x => x.required), passed = req.filter(x => x.status === 'pass').length;
     const bonus = rules.filter(x => !x.required && x.status === 'pass').length;
     const enough = n >= 30;
-    const valid = enough && !!plan && !!dir && req.every(x => x.status === 'pass');
+    const valid = enough && !!plan && !plan.far && !!dir && req.every(x => x.status === 'pass');
     const missing = req.filter(x => x.status !== 'pass');
     return {
       verdict: valid ? (plan.dir === 1 ? 'LONG' : 'SHORT') : 'WAIT',
@@ -216,5 +246,5 @@
         missing.length ? 'Missing: ' + missing.map(x => x.name).join(', ') + '.' : 'No usable entry zone yet.'
     };
   }
-  Object.assign(T, { RULES, PRESETS, ORB_DEFAULTS, evaluate, inWindow });
+  Object.assign(T, { RULES, PRESETS, ORB_DEFAULTS, STUDIES, studyOf, evaluate, inWindow });
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

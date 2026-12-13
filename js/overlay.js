@@ -14,35 +14,54 @@
     /* right-edge label pill, collected so they can be spread apart at the end */
     const tag = (v, label, color, size, pri) => tags.push({ y: y(v), s: label + (map.price ? '  ' + map.price(v) : ''), color, size: (size || 10) * unit, pri: pri || 0 });
     const closes = A.closes, p = E && E.plan, orb = E && E.orb;
+    /* Layers: "All layers" draws everything you switched on. The strategy view draws the active
+       strategy's own indicator (E.study, see T.studyOf in js/strategy.js), so the chart always shows
+       what the strategy is reading: structure, zones, sessions, liquidity, EMAs or the opening range. */
+    const study = (E && E.study) || { name: '', layers: [] }, L = new Set(study.layers);
+    if (full) for (const k of ['structure', 'internal', 'ob', 'fvg', 'liquidity', 'sessions', 'fib', 'volume']) if (on[k]) L.add(k);
+    if (L.has('structure')) L.add('events');
+    const cap = (k) => full ? k : Math.ceil(k * 0.6);
 
-    if (full && on.sessions) for (const s of A.liq.boxes) {
+    if (L.has('sessions')) for (const s of A.liq.boxes) {
       const col = { Asia: '#4da3ff', LDN: '#34d399', NY: '#f59e0b' }[s.name];
       rect(x(s.start), y(s.top), x(s.end), y(s.bot), col, 0.08); text(s.name, x(s.start), y(s.top) - 3 * unit, col, 9, 'left');
     }
-    if (full && on.fvg) for (const z of A.fvgs.filter(z => z.dead === null).slice(-8))
+    if (L.has('fvg')) for (const z of A.fvgs.filter(z => z.dead === null).slice(-cap(8)))
       rect(x(z.i), y(z.top), Math.min(right, x(n - 1) + 8 * unit), y(z.bot), C.fvg, 0.16);
-    if (full && on.ob) for (const z of A.obs.filter(z => z.dead === null).slice(-6)) {
+    if (L.has('ob')) for (const z of A.obs.filter(z => z.dead === null).slice(-cap(6))) {
       rect(x(z.i), y(z.top), right, y(z.bot), C.ob, 0.18); text(z.dir === 1 ? '+OB' : '-OB', x(z.i), z.dir === 1 ? y(z.bot) + 10 * unit : y(z.top) - 3 * unit, z.dir === 1 ? C.bull : C.bear, 9);
     }
-    if (!full && p && p.zone) rect(x(p.zone.i), y(p.zone.top), right, y(p.zone.bot), p.zone.kind === 'OB' ? C.ob : C.fvg, 0.2);
-    if (on.liquidity) {
-      const latest = {}; for (const l of A.liq.levels) latest[l.name] = l;
+    if (!L.has('ob') && !L.has('fvg') && p && p.zone) rect(x(p.zone.i), y(p.zone.top), right, y(p.zone.bot), p.zone.kind === 'OB' ? C.ob : C.fvg, 0.2);
+    if (on.liquidity || L.has('liquidity')) {
+      const all = L.has('liquidity'), latest = {}; for (const l of A.liq.levels) latest[l.name] = l;
       for (const l of Object.values(latest)) {
-        if (!full && !(l.taken == null && /^P[DW][HL]$/.test(l.name))) continue;
+        if (!all && !(l.taken == null && /^P[DW][HL]$/.test(l.name))) continue;
+        if (all && !full && l.taken != null && !/^P[DW][HL]$/.test(l.name)) continue;   // strategy view: swept session levels show as ✕ only
         line(x(l.i), y(l.price), l.taken != null ? x(l.taken) : right, y(l.price), C.liq, true);
         text(l.name, l.taken != null ? x(l.taken) : x(l.i) + 2 * unit, y(l.price) - 3 * unit, C.liq, 9, l.taken != null ? 'right' : 'left'); }
-      for (const s of A.liq.sweeps.slice(full ? -6 : -2)) text('✕ ' + s.name, x(s.i), y(s.extreme) + (s.dir === 1 ? 11 : -4) * unit, s.dir === 1 ? C.bull : C.bear, 9);
+      for (const s of A.liq.sweeps.slice(full ? -6 : all ? -3 : -2)) text('✕ ' + s.name, x(s.i), y(s.extreme) + (s.dir === 1 ? 11 : -4) * unit, s.dir === 1 ? C.bull : C.bear, 9);
     }
-    if (full && on.structure) {
+    if (L.has('structure')) {
       for (const high of [true, false]) { const s = [...A.main.swings].reverse().find(q => q.high === high);
         if (s) line(x(s.i), y(s.price), right, y(s.price), high ? C.bull : C.bear, false, 0.8); }
       const k = A.main.candidate;
       if (k) { line(x(k.i), y(k.price), x(n - 1), y(k.price), k.high ? C.bull : C.bear, true, 0.8); text(k.high ? 'Swing High' : 'Swing Low', x(n - 1), y(k.price) + (k.high ? -3 : 11) * unit, '#9aa4bd', 8, 'right'); }
-      for (const s of A.main.swings.slice(-14)) text(s.label, x(s.i), y(s.price) + (s.high ? -4 : 11) * unit, s.high ? C.bull : C.bear, 10);
-      for (const e of A.main.events.slice(-8)) { const col = e.dir === 1 ? C.bull : C.bear;
-        line(x(e.from), y(e.price), x(e.i), y(e.price), col, false); text(e.type, (x(e.from) + x(e.i)) / 2, y(e.price) + (e.dir === 1 ? -3 : 10) * unit, col, 9); }
+      for (const s of A.main.swings.slice(-cap(14))) text(s.label, x(s.i), y(s.price) + (s.high ? -4 : 11) * unit, s.high ? C.bull : C.bear, 10);
     }
-    if (full && on.internal) for (const s of A.internal.swings.slice(-16)) text(s.label.toLowerCase(), x(s.i), y(s.price) + (s.high ? -13 : 20) * unit, '#8b93a7', 8);
+    if (L.has('events')) for (const e of A.main.events.slice(-cap(8))) { const col = e.dir === 1 ? C.bull : C.bear;
+      line(x(e.from), y(e.price), x(e.i), y(e.price), col, false); text(e.type, (x(e.from) + x(e.i)) / 2, y(e.price) + (e.dir === 1 ? -3 : 10) * unit, col, 9); }
+    if (L.has('pd') && n > 20) {
+      /* the strategy's dealing range (last 150 candles): longs want discount, shorts want premium */
+      const look = A.bars.slice(Math.max(0, n - 150)), hi = Math.max(...look.map(b => b.h)), lo = Math.min(...look.map(b => b.l)), eq = (hi + lo) / 2, from = Math.max(0, n - 150);
+      if (hi > lo) { line(x(from), y(eq), right, y(eq), '#9aa4bd', true, 0.9); text('EQ 50%', right - 4 * unit, y(eq) - 3 * unit, '#9aa4bd', 8, 'right');
+        text('Premium', right - 4 * unit, y(hi) + 11 * unit, C.bear, 8, 'right'); text('Discount', right - 4 * unit, y(lo) - 4 * unit, C.bull, 8, 'right'); }
+    }
+    if (L.has('ema')) {
+      /* the strategy's own moving averages, unless you already draw the same ones */
+      const mine = new Set(set.indicators.filter(i => i.on && i.type === 'ema').map(i => +i.period));
+      for (const [len, arr, col] of [[20, A.ema20, '#e8c268'], [50, A.ema50, '#34d399'], [200, A.ema200, '#f472b6']]) if (!mine.has(len)) series(arr, col);
+    }
+    if (L.has('internal')) for (const s of A.internal.swings.slice(-16)) text(s.label.toLowerCase(), x(s.i), y(s.price) + (s.high ? -13 : 20) * unit, '#8b93a7', 8);
     for (const ind of set.indicators.filter(i => i.on)) {
       const len = ind.period;
       if (ind.type === 'ema') series(T.ema(closes, len), ind.color);
@@ -53,14 +72,14 @@
       if (ind.type === 'donchian') { const f = (hi) => A.bars.map((_, i) => i < len - 1 ? null : (hi ? Math.max : Math.min)(...A.bars.slice(i - len + 1, i + 1).map(b => hi ? b.h : b.l)));
         series(f(true), ind.color); series(f(false), ind.color); }
     }
-    if (full && on.fib && n > 2) {
+    if (L.has('fib') && n > 2) {
       /* as in the script: measured down from the last confirmed swing high to the last confirmed swing low */
       const H = [...A.main.swings].reverse().find(s => s.high), L = [...A.main.swings].reverse().find(s => !s.high);
       if (H && L && H.price > L.price) for (const [f, col] of [[0.5, '#4da3ff'], [0.618, '#34d399'], [0.786, '#f59e0b']]) {
         const v = H.price - (H.price - L.price) * f, from = Math.min(H.i, L.i), h = (H.price - L.price) * 0.004;
         rect(x(from), y(v + h), right, y(v - h), col, 0.35); text(String(f), x(from), y(v + h) - 2 * unit, col, 8, 'left'); }
     }
-    if (full && on.volume && A.bars.some(b => b.v > 0)) {
+    if (L.has('volume') && A.bars.some(b => b.v > 0)) {
       /* swing volume profile: from the latest confirmed swing, split into up and down candles */
       const sw = A.main.swings, H = [...sw].reverse().find(s => s.high), L = [...sw].reverse().find(s => !s.high);
       if (H && L && H.price > L.price) {
@@ -106,7 +125,11 @@
       const call = E.verdict !== 'WAIT' ? E.verdict + (E.grade ? ' · ' + E.grade : '') : p ? 'WATCH ' + (p.dir === 1 ? 'LONG' : 'SHORT') : 'WAIT';
       const col = E.verdict === 'LONG' ? C.tp : E.verdict === 'SHORT' ? C.stop : '#ffc861';
       out.push({ k: 'text', s: call, x: map.left + 8 * unit, y: map.top + 16 * unit, color: col, size: 13 * unit, align: 'left' });
-      if (E.change && E.change.flip) out.push({ k: 'text', s: 'changed from ' + E.change.from, x: map.left + 8 * unit, y: map.top + 29 * unit, color: '#ffc861', size: 9 * unit, align: 'left' });
+      let row = map.top + 29 * unit;
+      if (E.change && E.change.flip) { out.push({ k: 'text', s: 'changed from ' + E.change.from, x: map.left + 8 * unit, y: row, color: '#ffc861', size: 9 * unit, align: 'left' }); row += 12 * unit; }
+      if (study.name) { out.push({ k: 'text', s: study.name, x: map.left + 8 * unit, y: row, color: '#93a3c4', size: 8.5 * unit, align: 'left' }); row += 12 * unit; }
+      /* the indicator's dashboard: structure on each timeframe, like the table in the TradingView script */
+      if (L.has('dash')) for (const d of dash(A, E, set)) { out.push({ k: 'text', s: d.s, x: map.left + 8 * unit, y: row, color: d.color, size: 9 * unit, align: 'left' }); row += 12 * unit; }
     }
     /* keep the pills from covering each other; the most important keeps its exact height */
     const placed = [];
@@ -120,6 +143,21 @@
       placed.push({ y: ty, h }); out.push({ k: 'tag', x: right, y: ty, s: t.s, color: t.color, size: t.size });
     }
     return map.left == null ? out : clip(out, map.left, right);
+  }
+  /* Market structure per timeframe: this chart from the analysis, the others from your last scans of them. */
+  function dash(A, E, set) {
+    const inst = set.profile && set.profile.instrument, tf = String((E && E.tf) || (set.profile && set.profile.tf) || ''), saved = (set.tfRead && set.tfRead[inst]) || {};
+    const at = A.bars.length ? A.bars[A.bars.length - 1].t : null, out = [];
+    for (const [name, k] of [['H4', '240'], ['M15', '15'], ['M5', '5'], ['M1', '1']]) {
+      let s = null;
+      if (k === tf) s = { bias: A.main.bias, streak: A.main.streak };
+      else if (saved[k] && at != null && Math.abs(at - saved[k].at) < Math.max(2 * 3600e3, +k * 3 * 60e3)) s = saved[k];
+      if (!s && k !== '15' && k !== tf) continue;
+      const word = !s ? 'scan it' : s.bias === 1 ? '▲ Bullish' : s.bias === -1 ? '▼ Bearish' : '— Flat';
+      const stage = s && s.bias && T.stage ? ' · ' + T.stage(s.bias, s.streak) : '';
+      out.push({ s: name + '  ' + word + stage, color: !s ? '#6b7690' : s.bias === 1 ? C.bull : s.bias === -1 ? C.bear : '#9aa4bd' });
+    }
+    return out;
   }
   /* The analysis covers every remembered candle, most of them off screen after a zoom or scroll.
      Keep only what falls inside the chart so nothing is drawn over the app's own menus. */
@@ -157,5 +195,5 @@
     }
     ctx.globalAlpha = 1; ctx.setLineDash([]);
   }
-  Object.assign(T, { overlay: { build, draw, clip } });
+  Object.assign(T, { overlay: { build, draw, clip, dash } });
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

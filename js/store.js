@@ -74,6 +74,7 @@
       toPrice: sc ? (v) => sc.b + sc.m * v : null, toBar: sc ? (p) => (p - sc.b) / sc.m : null, timed: bars[0] && bars[0].t != null, news: opts.demo ? 'clear' : newsState(now, d.newsOk) });
     if (remember && !opts.demo && !opts.biasOverride && bars.length >= 30) {
       (d.tfRead[inst] = d.tfRead[inst] || {})[tf] = { bias: A.main.bias, streak: A.main.streak, at: now }; save(); }
+    E.study = T.studyOf ? T.studyOf(st) : null; E.tf = String(tf);
     if (remember && !opts.demo) E.change = noteChange(d, inst + '|' + tf + '|' + st.id, E, now, sc);
     return { A, E };
   };
