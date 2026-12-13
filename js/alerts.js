@@ -23,7 +23,7 @@
         d.lastSetup = key;
         push(`${E.verdict} ${s.inst} · grade ${E.grade}`, P ? `Entry ${P(p.entry)} · SL ${P(p.stop)} · TP ${P(p.target)} · 1:${p.rr.toFixed(1)}`
           : `Setup found (1:${p.rr.toFixed(1)}). Price scale not readable: set prices to get levels.`);
-        if (P && d.autoTrade) d.trade = { inst: s.inst, dir: p.dir, entry: P.num(p.entry), stop: P.num(p.stop), target: P.num(p.target), at: now, stage: p.market ? 'open' : 'pending' };
+        if (P && d.autoTrade) d.trade = { inst: s.inst, dir: p.dir, entry: P.num(p.entry), stop: P.num(p.stop), target: P.num(p.target), at: now, stage: p.market ? 'open' : 'pending', beAt: p.beAt == null ? null : P.num(p.beAt) };
       }
     }
     if (!P) return out;
@@ -51,7 +51,9 @@
         else if (toTarget) { d.trade = null; push(`${name}: missed`, 'Price reached the target without filling the entry. Cancel the order.'); }
       }
       if (d.trade && t.stage === 'open') {
-        if (toStop) { d.trade = null; push(`${name}: STOP hit`, `Stop ${P.fmt(t.stop)} · price ${P.fmt(close)}`); }
+        const halfway = t.beAt != null && !t.moved && (up ? r.hi >= t.beAt : r.lo <= t.beAt);
+        if (halfway && !toStop && !toTarget) { t.moved = true; t.stop = t.entry; t.at = now; push(`${name}: halfway, move stop to entry`, `Stop to ${P.fmt(t.entry)} · TP ${P.fmt(t.target)}`); }
+        else if (toStop) { d.trade = null; push(`${name}: ${t.moved ? 'BREAKEVEN stop' : 'STOP hit'}`, `Stop ${P.fmt(t.stop)} · price ${P.fmt(close)}`); }
         else if (toTarget) { d.trade = null; push(`${name}: TARGET hit`, `Target ${P.fmt(t.target)} · price ${P.fmt(close)}`); }
       }
     } else if (t && now - t.at >= 4 * 3600e3) d.trade = null;

@@ -27,12 +27,16 @@
     if (on.liquidity) {
       const latest = {}; for (const l of A.liq.levels) latest[l.name] = l;
       for (const l of Object.values(latest)) {
-        if (!full && !(l.taken == null && (l.name === 'PDH' || l.name === 'PDL'))) continue;
+        if (!full && !(l.taken == null && /^P[DW][HL]$/.test(l.name))) continue;
         line(x(l.i), y(l.price), l.taken != null ? x(l.taken) : right, y(l.price), C.liq, true);
         text(l.name, l.taken != null ? x(l.taken) : x(l.i) + 2 * unit, y(l.price) - 3 * unit, C.liq, 9, l.taken != null ? 'right' : 'left'); }
       for (const s of A.liq.sweeps.slice(full ? -6 : -2)) text('✕ ' + s.name, x(s.i), y(s.extreme) + (s.dir === 1 ? 11 : -4) * unit, s.dir === 1 ? C.bull : C.bear, 9);
     }
     if (full && on.structure) {
+      for (const high of [true, false]) { const s = [...A.main.swings].reverse().find(q => q.high === high);
+        if (s) line(x(s.i), y(s.price), right, y(s.price), high ? C.bull : C.bear, false, 0.8); }
+      const k = A.main.candidate;
+      if (k) { line(x(k.i), y(k.price), x(n - 1), y(k.price), k.high ? C.bull : C.bear, true, 0.8); text(k.high ? 'Swing High' : 'Swing Low', x(n - 1), y(k.price) + (k.high ? -3 : 11) * unit, '#9aa4bd', 8, 'right'); }
       for (const s of A.main.swings.slice(-14)) text(s.label, x(s.i), y(s.price) + (s.high ? -4 : 11) * unit, s.high ? C.bull : C.bear, 10);
       for (const e of A.main.events.slice(-8)) { const col = e.dir === 1 ? C.bull : C.bear;
         line(x(e.from), y(e.price), x(e.i), y(e.price), col, false); text(e.type, (x(e.from) + x(e.i)) / 2, y(e.price) + (e.dir === 1 ? -3 : 10) * unit, col, 9); }
@@ -49,17 +53,32 @@
         series(f(true), ind.color); series(f(false), ind.color); }
     }
     if (full && on.fib && n > 2) {
-      const from = Math.max(0, n - 150), view = A.bars.slice(from);
-      let hi = 0, lo = 0; view.forEach((b, i) => { if (b.h > view[hi].h) hi = i; if (b.l < view[lo].l) lo = i; });
-      const H = view[hi].h, L = view[lo].l, up = hi > lo;
-      for (const f of [0.5, 0.618, 0.786]) { const v = up ? H - (H - L) * f : L + (H - L) * f;
-        line(x(from + Math.min(hi, lo)), y(v), right, y(v), C.gold, true); text(String(f), x(from + Math.min(hi, lo)), y(v) - 2 * unit, C.gold, 8, 'left'); }
+      /* as in the script: measured down from the last confirmed swing high to the last confirmed swing low */
+      const H = [...A.main.swings].reverse().find(s => s.high), L = [...A.main.swings].reverse().find(s => !s.high);
+      if (H && L && H.price > L.price) for (const [f, col] of [[0.5, '#4da3ff'], [0.618, '#34d399'], [0.786, '#f59e0b']]) {
+        const v = H.price - (H.price - L.price) * f, from = Math.min(H.i, L.i), h = (H.price - L.price) * 0.004;
+        rect(x(from), y(v + h), right, y(v - h), col, 0.35); text(String(f), x(from), y(v + h) - 2 * unit, col, 8, 'left'); }
     }
     if (full && on.volume && A.bars.some(b => b.v > 0)) {
-      const view = A.bars.slice(-120), H = Math.max(...view.map(b => b.h)), L = Math.min(...view.map(b => b.l)), rows = 24, vol = Array(rows).fill(0);
-      view.forEach(b => vol[Math.min(rows - 1, Math.floor((b.c - L) / ((H - L) || 1) * rows))] += b.v);
-      const max = Math.max(...vol), span = x(n - 1) - x(0);
-      vol.forEach((v, i) => rect(x(0), y(L + (H - L) * i / rows), x(0) + span * 0.22 * v / max, y(L + (H - L) * (i + 1) / rows) + unit, v === max ? C.gold : '#64748b', v === max ? 0.5 : 0.28));
+      /* swing volume profile: from the latest confirmed swing, split into up and down candles */
+      const sw = A.main.swings, H = [...sw].reverse().find(s => s.high), L = [...sw].reverse().find(s => !s.high);
+      if (H && L && H.price > L.price) {
+        const start = Math.max(H.at, L.at), rows = 24, up = Array(rows).fill(0), dn = Array(rows).fill(0), h = (H.price - L.price) / rows;
+        for (const b of A.bars.slice(start)) if (b.c >= L.price && b.c <= H.price) (b.c >= b.o ? up : dn)[Math.min(rows - 1, Math.floor((b.c - L.price) / h))] += b.v;
+        const tot = up.map((v, i) => v + dn[i]), max = Math.max(...tot), wide = Math.abs(x(12) - x(0));
+        if (max > 0) { tot.forEach((v, i) => { const a = x(start), m = a + wide * up[i] / max, e = a + wide * v / max, y1 = y(L.price + h * (i + 1)), y2 = y(L.price + h * i);
+          if (up[i]) rect(a, y1, m, y2, '#26a69a', 0.6); if (dn[i]) rect(m, y1, e, y2, '#ef5350', 0.6); });
+          const poc = L.price + h * (tot.indexOf(max) + 0.5); line(x(start), y(poc), right, y(poc), '#facc15', true, 1); }
+      }
+    }
+    const dtr = E && E.dtr;
+    if (dtr) {
+      for (const z of dtr.areas) { rect(x(0), y(z.mid + z.half), right, y(z.mid - z.half), C.gold, 0.12); line(x(0), y(z.mid), right, y(z.mid), C.gold, true, 1); text('M30 mid', x(0) + 2 * unit, y(z.mid) - 3 * unit, C.gold, 9, 'left'); }
+      if (dtr.leg) { const L = dtr.leg, x1 = x(L.s);
+        line(x1, y(L.origin), x(L.e), y(L.end), C.bull, false, 1.6);
+        line(x1, y(L.mid), right, y(L.mid), C.bull, false, 1.4);
+        for (const [v, s] of [[L.end, '0'], [L.origin, '1']]) { line(x1, y(v), right, y(v), C.liq, true, 0.8); text(s, x1 - 3 * unit, y(v) + 3 * unit, C.liq, 9, 'right'); }
+        if (!p) tag(L.mid, 'M3 0.50', C.bull, 10, 3); }
     }
     if (orb) {
       rect(x(orb.start), y(orb.high), right, y(orb.low), C.gold, 0.09);
@@ -79,7 +98,7 @@
       /* entry marker: arrow pointing at the exact price */
       out.push({ k: 'arrow', x: x(from), y: y(p.entry), dir: p.dir, size: 11 * unit, color: live ? (p.dir === 1 ? C.tp : C.stop) : C.gold });
       tag(p.entry, live ? E.verdict + ' ENTRY' : 'WATCH ENTRY', C.entry, 11.5, 5);
-      tag(p.stop, 'SL', C.stop, 11.5, 4); tag(p.target, `TP 1:${p.rr.toFixed(1)}`, C.tp, 11.5, 4);
+      tag(p.stop, 'SL', C.stop, 11.5, 4); if (p.beAt != null) tag(p.beAt, 'STOP→ENTRY', C.gold, 10, 3); tag(p.target, `TP 1:${p.rr.toFixed(1)}`, C.tp, 11.5, 4);
     }
     /* keep the pills from covering each other; the most important keeps its exact height */
     const placed = [];

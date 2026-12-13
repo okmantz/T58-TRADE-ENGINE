@@ -15,11 +15,12 @@
       if (i <= n) { g += u / n; l += w / n; } else { g = (g * (n - 1) + u) / n; l = (l * (n - 1) + w) / n; }
       if (i >= n) out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l); } return out; }
 
-  /* 3-candle pullback structure engine (same rules as the Pine f_engine). */
+  /* 3-candle pullback structure engine: a line-for-line port of f_engine() in tradingview/t58_smc_suite.pine.
+     The opposite-side candidate is carried forward from the extreme bar, so the confirming candles' wicks count. */
   function structure(b, resets) {
     let cH, cHi, cL, cLi, mode = 1, pbH = 0, pbL = 0, prevH = null, prevL = null, lastH = null, lastL = null,
       usedH = true, usedL = true, bias = 0, streak = 0;
-    const swings = [], events = [], marks = new Set();
+    const swings = [], events = [], marks = new Set(), biasAt = [];
     for (let i = 0; i < b.length; i++) {
       const x = b[i];
       if (i === 0 || (resets && resets.has(i))) { cH = x.h; cHi = i; cL = x.l; cLi = i; mode = 1; pbH = 0; pbL = 0; }
@@ -27,19 +28,27 @@
         events.push({ i, from: lastH.i, price: lastH.p, dir: 1, type: choch ? 'CHoCH' : 'BOS', streak }); }
       if (!usedL && x.c < lastL.p) { const choch = bias !== -1; bias = -1; streak = choch ? 0 : streak + 1; usedL = true;
         events.push({ i, from: lastL.i, price: lastL.p, dir: -1, type: choch ? 'CHoCH' : 'BOS', streak }); }
+      biasAt.push(bias);
       if (mode === 1) {
-        if (x.h >= cH) { cH = x.h; cHi = i; pbH = 0; } else pbH++;
-        if (pbH >= 3) { const label = prevH === null ? 'H' : cH > prevH ? 'HH' : 'LH';
-          swings.push({ i: cHi, at: i, price: cH, high: true, label }); marks.add(i);
-          prevH = cH; lastH = { p: cH, i: cHi }; usedH = false; mode = -1; cL = x.l; cLi = i; pbL = 0; }
-      } else {
-        if (x.l <= cL) { cL = x.l; cLi = i; pbL = 0; } else pbL++;
+        if (x.h > cH) { cH = x.h; cHi = i; pbH = 0; cL = x.l; cLi = i; }
+        else {
+          pbH++;
+          if (x.l < cL) { cL = x.l; cLi = i; }
+          if (pbH >= 3) { const label = prevH === null ? 'H' : cH > prevH ? 'HH' : 'LH';
+            swings.push({ i: cHi, at: i, price: cH, high: true, label }); marks.add(i);
+            prevH = cH; lastH = { p: cH, i: cHi }; usedH = false; mode = -1; pbL = 0; }
+        }
+      } else if (x.l < cL) { cL = x.l; cLi = i; pbL = 0; cH = x.h; cHi = i; }
+      else {
+        pbL++;
+        if (x.h > cH) { cH = x.h; cHi = i; }
         if (pbL >= 3) { const label = prevL === null ? 'L' : cL < prevL ? 'LL' : 'HL';
           swings.push({ i: cLi, at: i, price: cL, high: false, label }); marks.add(i);
-          prevL = cL; lastL = { p: cL, i: cLi }; usedL = false; mode = 1; cH = x.h; cHi = i; pbH = 0; }
+          prevL = cL; lastL = { p: cL, i: cLi }; usedL = false; mode = 1; pbH = 0; }
       }
     }
-    return { swings, events, bias, streak, marks };
+    const candidate = b.length ? (mode === 1 ? { high: true, i: cHi, price: cH } : { high: false, i: cLi, price: cL }) : null;
+    return { swings, events, bias, streak, marks, biasAt, candidate };
   }
   const phase = (s) => s.bias === 0 ? 'No structure yet' : s.streak === 0 ? 'Change of Character' :
     s.streak === 1 ? 'Trend Confirmation' : 'Trending';
@@ -63,7 +72,7 @@
         let j = classic ? i - 2 : i - 1;
         if (classic) { for (let k = i - 2; k >= Math.max(0, i - 8); k--) if ((b[k].c - b[k].o) * dir < 0) { j = k; break; } }
         let top = b[j].h, bot = b[j].l;
-        if (o.refine === false) for (let k = j - 1; k >= Math.max(0, j - 5) && (b[k].c - b[k].o) * dir < 0; k--) {
+        if (o.refine === false) for (let k = j - 1; k >= Math.max(0, j - ((o.maxCluster || 6) - 1)) && (b[k].c - b[k].o) * dir < 0; k--) {
           top = Math.max(top, b[k].h); bot = Math.min(bot, b[k].l); }
         out.push({ i: j, born: i, top, bot, dir });
       }
@@ -97,7 +106,10 @@
     { key: 'LDN', from: 2 * 60, to: 5 * 60 },
     { key: 'NY', from: 7 * 60, to: 10 * 60 }];
 
-  /* Session and previous-day levels, with wick-through-close-back sweeps. */
+  /* Monday of the trading week */
+  const weekKey = (t) => { const d = new Date(tradeDay(t) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+
+  /* Session, previous-day and previous-week levels, with wick-through-close-back sweeps. */
   function liquidity(b) {
     const levels = [], sweeps = [], boxes = [];
     if (!b.length || b[0].t == null) return { levels, sweeps, boxes };
@@ -125,16 +137,28 @@
       levels.push({ i: n.start, from: n.start, until: days[k + 1] ? days[k + 1].start : b.length, price: p.top, high: true, name: 'PDH' });
       levels.push({ i: n.start, from: n.start, until: days[k + 1] ? days[k + 1].start : b.length, price: p.bot, high: false, name: 'PDL' });
     }
+    const weeks = [];
+    b.forEach((x, i) => { const w = weekKey(x.t); let r = weeks[weeks.length - 1];
+      if (!r || r.w !== w) weeks.push(r = { w, start: i, top: x.h, bot: x.l });
+      r.top = Math.max(r.top, x.h); r.bot = Math.min(r.bot, x.l); });
+    for (let k = 2; k < weeks.length; k++) {
+      const p = weeks[k - 1], w = weeks[k], until = weeks[k + 1] ? weeks[k + 1].start : b.length;
+      levels.push({ i: w.start, from: w.start, until, price: p.top, high: true, name: 'PWH' });
+      levels.push({ i: w.start, from: w.start, until, price: p.bot, high: false, name: 'PWL' });
+    }
     for (const l of levels) {
-      const end = Math.min(l.until || b.length, l.from + Math.ceil(24 * 3600e3 / Math.max(60e3, step(b))));
+      const span = l.name[1] === 'W' ? 7 * 24 * 3600e3 : 24 * 3600e3;
+      const end = Math.min(l.until || b.length, l.from + Math.ceil(span / Math.max(60e3, step(b))));
       for (let k = l.from; k < end; k++) {
         const x = b[k];
-        if (l.high ? x.h > l.price : x.l < l.price) {
-          if (l.high ? x.c < l.price : x.c > l.price) sweeps.push({ i: k, price: l.price, name: l.name, dir: l.high ? -1 : 1, extreme: l.high ? x.h : x.l });
-          l.taken = k; break;
-        }
+        if (!(l.high ? x.h > l.price : x.l < l.price)) continue;
+        if (l.taken === undefined) l.taken = k;
+        /* as in the script, a close beyond does not use up the sweep: a later wick-and-return still counts */
+        if (l.high ? x.c < l.price : x.c > l.price) {
+          sweeps.push({ i: k, price: l.price, name: l.name, dir: l.high ? -1 : 1, extreme: l.high ? x.h : x.l }); break; }
       }
     }
+    sweeps.sort((x, y) => x.i - y.i);
     return { levels, sweeps, boxes };
   }
   /* Opening range for the newest candle's New York day. `open` is minutes after midnight ET. */
@@ -153,14 +177,43 @@
   }
   function step(b) { return b.length > 1 ? Math.max(1, (b[b.length - 1].t - b[0].t) / (b.length - 1)) : 60e3; }
 
+  /* Build higher-timeframe candles from the ones on screen. */
+  function aggregate(b, minutes) {
+    const out = [], ms = minutes * 60e3; let key = null, cur = null;
+    for (const x of b) {
+      const k = Math.floor(x.t / ms);
+      if (k !== key) { key = k; out.push(cur = { t: k * ms, o: x.o, h: x.h, l: x.l, c: x.c, v: x.v || 0 }); }
+      else { cur.h = Math.max(cur.h, x.h); cur.l = Math.min(cur.l, x.l); cur.c = x.c; cur.v += x.v || 0; }
+    }
+    return out;
+  }
+  /* Stage wording used by the script's dashboard */
+  const stage = (bias, streak) => bias === 0 ? '—' : streak === 0 ? 'Change of Character' : streak === 1 ? 'Expansion' : 'Continuation';
+  /* Weekly / daily context rows of the script's dashboard. null when the chart does not reach back far enough. */
+  function htfContext(b) {
+    const res = { daily: null, weekly: null };
+    if (!b.length || b[0].t == null) return res;
+    const group = (key) => { const g = []; for (const x of b) { const k = key(x.t); let r = g[g.length - 1];
+      if (!r || r.k !== k) g.push(r = { k, h: x.h, l: x.l, c: x.c }); r.h = Math.max(r.h, x.h); r.l = Math.min(r.l, x.l); r.c = x.c; } return g; };
+    const d = group(tradeDay), w = group(weekKey), out = (dir, text) => ({ dir, text });
+    if (d.length >= 3) { const p = d[d.length - 2], n = d[d.length - 1];
+      res.daily = n.c < p.l ? out(-1, 'Close < Prev D Low') : n.c > p.h ? out(1, 'Close > Prev D High') : out(0, 'Inside Prev D Range'); }
+    if (w.length >= 3) { const p = w[w.length - 2], n = w[w.length - 1];
+      res.weekly = n.h > p.h && n.c < p.h ? out(-1, 'Swept W High') : n.c < p.l ? out(-1, 'Swept W Low') : n.c > p.h ? out(1, 'Close > Prev W High') : out(0, 'Inside Prev W Range'); }
+    return res;
+  }
+
   function analyze(b, o = {}) {
     const main = structure(b);
     const internal = structure(b, main.marks);
     const gaps = zoneState(b, fvgs(b), main.events);
-    const obs = zoneState(b, orderBlocks(b, o.ob), main.events);
+    let blocks = orderBlocks(b, o.ob);
+    /* "Bias-Aligned Only": keep a block only if swing bias agreed on the candle that created it */
+    if (o.ob && o.ob.aligned) blocks = blocks.filter(z => main.biasAt[z.born] === z.dir);
+    const obs = zoneState(b, blocks, main.events);
     const c = b.map(x => x.c);
     return { bars: b, main, internal, fvgs: gaps, obs, liq: liquidity(b), atr: atr(b),
       ema20: ema(c, 20), ema50: ema(c, 50), ema200: ema(c, 200), rsi: rsi(c), closes: c };
   }
-  Object.assign(T, { ema, sma, atr, rsi, structure, phase, fvgs, orderBlocks, zoneState, liquidity, openingRange, analyze, ny, tradeDay, SESSIONS });
+  Object.assign(T, { ema, sma, atr, rsi, structure, phase, fvgs, orderBlocks, zoneState, liquidity, openingRange, aggregate, stage, htfContext, weekKey, analyze, ny, tradeDay, SESSIONS });
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

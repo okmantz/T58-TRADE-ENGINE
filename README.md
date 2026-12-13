@@ -46,13 +46,21 @@ The APK has its own settings, alerts and journal, separate from the website: set
 |---|---|
 | New setup, entry reached, stop hit, target hit, your price levels | Android overlay (auto watch) or desktop live watch, while the chart is on screen |
 | ORB signal, stop, target with the phone locked | TradingView: `tradingview/t58_orb_alerts.pine` (setup steps in the file) |
-| Email | Deploy `email/Code.gs` in your Google account (steps in the file), then paste the URL and token under Alerts → Email |
+| Email | In the app: **Alerts → Email alerts from T58** (5 steps, the script is copied with your token already in it). Phone locked: TradingView steps on the same screen |
 
 Screen-based alerts are only as fresh as the last scan (every 10 seconds at fastest) and can miss a fast wick. Keep a real stop order with your broker.
 
 ## Strategies
 - **M15 Pro Trend Intraday**, **Session Sweep Reversal**, **EMA Trend Pullback**, plus your own.
 - **Classic ORB**: first break of the opening range (default 09:30–09:45 ET) until 11:30. Entry on a candle close outside, stop on the other side of the range, target 2R. Range length, entry, stop and target are adjustable under Strategies. It waits if price has run more than 0.5R past the entry, or the stop or target has already traded.
+
+## DTR Method
+Pick **DTR Method** under Strategies, then follow the four steps on the Scan tab: macro direction and news (your call), H4 phase, M30 midpoints, M3 entry. M30 levels need a readable price scale. DTR alerts work only while T58 is watching the chart; there is no DTR TradingView script.
+
+The handbook leaves some things to judgment. The app fills them with defaults you can change in `T.dtr.TUNE` (`js/dtr.js`): what counts as a meaningful M30 candle, midpoint area width, minimum displacement, stop buffer, minimum target (1R) and setup freshness.
+
+## Resources and SMC
+The **Library** tab holds the DTR, MS-LSD and M15 PDFs (in `resources/`, public if the repo is public). `tradingview/t58_smc_suite.pine` is the SMC indicator with structure and sweep alerts.
 
 ## Limits
 - A screenshot has no timestamps. The newest candle is assumed to be "now", so scan fresh screenshots. Session and opening-range levels are only right if the chart has no gap between the open and the newest candle.

@@ -209,7 +209,7 @@ public class OverlayService extends Service {
         bubble.setText("T58");
         bubble.setGravity(Gravity.CENTER);
         bubble.setTypeface(Typeface.DEFAULT_BOLD);
-        paintBubble("#e8c268");
+        paintBubble("#27d3ff");
         bubbleParams = params(dp(58), dp(58), 0);
         bubbleParams.gravity = Gravity.TOP | Gravity.START;
         bubbleParams.x = dp(8);
@@ -257,7 +257,7 @@ public class OverlayService extends Service {
 
     private void paintBubble(String color) {
         bubble.setTextColor(Color.parseColor(color));
-        bubble.setBackground(shape("#ee12151f", color, 29));
+        bubble.setBackground(shape("#ee0a1028", color, 29));
     }
 
     private void toggleAuto() {
@@ -360,7 +360,7 @@ public class OverlayService extends Service {
     }
 
     private static String colorFor(String verdict) {
-        return verdict.equals("LONG") ? "#34d399" : verdict.equals("SHORT") ? "#ff5d73" : "#e8c268";
+        return verdict.equals("LONG") ? "#34d399" : verdict.equals("SHORT") ? "#ff5d73" : "#27d3ff";
     }
 
     private WindowManager.LayoutParams fullScreen(int flags) {
@@ -389,14 +389,14 @@ public class OverlayService extends Service {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(12), dp(8), dp(12), dp(10));
-        panel.setBackground(shape("#f812151f", colorFor(verdict), 18));
+        panel.setBackground(shape("#f80a1028", colorFor(verdict), 18));
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = label(verdict + (r.isNull("grade") ? "" : " " + r.optString("grade")), 22, colorFor(verdict));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         head.addView(title);
-        TextView sub = label((r.has("instrument") ? "  " + r.optString("instrument") + " M" + r.optString("tf") + " · " + r.optString("strategy") : ""), 12, "#959db1");
+        TextView sub = label((r.has("instrument") ? "  " + r.optString("instrument") + " M" + r.optString("tf") + " · " + r.optString("strategy") : ""), 12, "#93a3c4");
         sub.setSingleLine(true);
         head.addView(sub, new LinearLayout.LayoutParams(0, -2, 1));
         head.addView(chip(collapsed ? "▲" : "▼", () -> { collapsed = !collapsed; windows.removeView(panel); panel = null; showPanel(); }));
@@ -420,18 +420,18 @@ public class OverlayService extends Service {
 
         if (!collapsed) {
             if (t != null) panel.addView(label(t.optString("size") + " · risk $" + t.optInt("risk") + " · 1:" + t.optString("rr")
-                    + " · last " + r.optString("lastPrice") + (r.optBoolean("manual") ? " (your price taps)" : ""), 12, "#959db1"));
-            panel.addView(label(r.optString("reason"), 13, "#f2f4f9"));
+                    + " · last " + r.optString("lastPrice") + (r.optBoolean("manual") ? " (your price taps)" : ""), 12, "#93a3c4"));
+            panel.addView(label(r.optString("reason"), 13, "#eef3ff"));
             if (!r.isNull("stop") && !r.optString("stop").isEmpty()) panel.addView(label(r.optString("stop"), 13, "#ff5d73"));
             if (r.has("priced") && !r.optBoolean("priced"))
-                panel.addView(label("Price labels not readable. Show the price axis, or tap Prices.", 13, "#e8c268"));
+                panel.addView(label("Price labels not readable. Show the price axis, or tap Prices.", 13, "#27d3ff"));
         }
 
         LinearLayout row = new LinearLayout(this);
         String current = r.optString("tf");
-        for (String tf : new String[]{"1", "5", "15"}) {
-            TextView c = chip("M" + tf, () -> { forcedTf = tf; rescan(); });
-            if (tf.equals(current)) c.setBackground(shape("#2a2415", "#e8c268", 10));
+        for (String tf : new String[]{"1", "3", "5", "15", "30", "240"}) {
+            TextView c = chip(tf.equals("240") ? "H4" : "M" + tf, () -> { forcedTf = tf; rescan(); });
+            if (tf.equals(current)) c.setBackground(shape("#10294a", "#27d3ff", 10));
             row.addView(c);
         }
         row.addView(chip("Strategy", () -> {
@@ -481,8 +481,8 @@ public class OverlayService extends Service {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
         box.setPadding(dp(4), dp(6), dp(4), dp(6));
-        box.setBackground(shape("#1a1f2c", "#272d3e", 10));
-        box.addView(label(name, 10, "#959db1"));
+        box.setBackground(shape("#131b38", "#23305a", 10));
+        box.addView(label(name, 10, "#93a3c4"));
         TextView v = label(value, 18, color);
         v.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(v);
@@ -493,11 +493,11 @@ public class OverlayService extends Service {
     }
 
     private TextView chip(String text, Runnable action) {
-        TextView t = label(text, 14, "#f2f4f9");
+        TextView t = label(text, 14, "#eef3ff");
         t.setPadding(dp(13), dp(10), dp(13), dp(10));
         t.setMinWidth(dp(44));
         t.setGravity(Gravity.CENTER);
-        t.setBackground(shape("#1a1f2c", "#272d3e", 10));
+        t.setBackground(shape("#131b38", "#23305a", 10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.setMargins(0, dp(6), dp(6), 0);
         t.setLayoutParams(lp);
@@ -542,7 +542,7 @@ public class OverlayService extends Service {
                 c.drawText("Leave the price labels outside. Tap to cancel.", getWidth() / 2f, dp(104), paint);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(dp(2));
-                paint.setColor(Color.parseColor("#e8c268"));
+                paint.setColor(Color.parseColor("#27d3ff"));
                 c.drawRect(Math.min(x0, x1) - at[0], Math.min(y0, y1) - at[1], Math.max(x0, x1) - at[0], Math.max(y0, y1) - at[1], paint);
             }
 
@@ -571,7 +571,7 @@ public class OverlayService extends Service {
         final FrameLayout root = new FrameLayout(this);
         final JSONArray points = new JSONArray();
         final TextView hint = label("Tap a price line on the chart", 15, "#ffffff");
-        hint.setBackground(shape("#f212151f", "#e8c268", 12));
+        hint.setBackground(shape("#f20a1028", "#27d3ff", 12));
         hint.setPadding(dp(14), dp(10), dp(14), dp(10));
         root.addView(hint, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         ((FrameLayout.LayoutParams) hint.getLayoutParams()).topMargin = dp(48);
@@ -588,7 +588,7 @@ public class OverlayService extends Service {
         final LinearLayout pad = new LinearLayout(this);
         pad.setOrientation(LinearLayout.VERTICAL);
         pad.setPadding(dp(14), dp(12), dp(14), dp(12));
-        pad.setBackground(shape("#fa12151f", "#272d3e", 18));
+        pad.setBackground(shape("#fa0a1028", "#23305a", 18));
         pad.setClickable(true);
         final TextView shown = label("Price at that line", 24, "#ffffff");
         shown.setGravity(Gravity.CENTER);

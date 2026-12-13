@@ -14,17 +14,18 @@
     news: [], crop: { l: 0.02, t: 0.1, r: 0.14, b: 0.08 }, colors: null, bias: {}, journal: [],
     view: 'clean', orb: { ...T.ORB_DEFAULTS }, limits: { maxTrades: 3, maxLossR: 2 },
     priceAlerts: [], trade: null, lastSetup: '', autoTrade: true,
-    email: { on: false, url: '', token: '' }, sound: true
+    email: { on: false, url: '', token: '' }, sound: true,
+    obAligned: true, tfRead: {}, dtr: { entry: 'confirmed', macro: {}, news: {}, h4: {}, m30: {} }
   });
   let data;
   function load() { const d = defaults(); try { const s = JSON.parse(localStorage.getItem(KEY) || '{}');
     data = { ...d, ...s };
-    for (const k of ['profile', 'on', 'orb', 'limits', 'email']) data[k] = { ...d[k], ...s[k] }; } catch (e) { data = d; } return data; }
+    for (const k of ['profile', 'on', 'orb', 'limits', 'email', 'dtr']) data[k] = { ...d[k], ...s[k] }; } catch (e) { data = d; } return data; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch (e) { return false; } }
   function reset() { data = defaults(); save(); return data; }
   function replace(obj) { localStorage.setItem(KEY, JSON.stringify(obj)); return load(); }
   const strategies = () => [...T.PRESETS, ...data.custom];
-  const strategy = () => { const s = strategies().find(s => s.id === data.strategyId) || T.PRESETS[0];
+  const strategy = () => { const s = strategies().find(s => s.id === data.strategyId) || T.PRESETS.find(s => s.id === 'm15pro');
     /* the ORB window and reward follow the ORB settings */
     if (s.type !== 'orb') return s;
     return { ...s, from: data.orb.open, minRR: +data.orb.targetR }; };
@@ -58,16 +59,28 @@
   /* One analysis path shared by the app and the Android overlay. */
   T.run = function (bars, opts) {
     const d = data, now = opts.now || Date.now(), tf = opts.tf || d.profile.tf, inst = d.profile.instrument;
-    const A = T.analyze(bars, { ob: { mode: d.obMode, refine: d.refine } });
+    const A = T.analyze(bars, { ob: { mode: d.obMode, refine: d.refine, aligned: d.obAligned } });
+    const sc = opts.scale;
+    /* the demo never touches what you recorded for DTR */
+    const dtr = opts.demo ? demoDtr(d.dtr, inst, now, bars) : d.dtr;
     const saved = d.bias[inst];
     let bias = null;
     if (opts.biasOverride) bias = { dir: opts.biasOverride, source: 'your manual setting' };
     else if (tf !== '15' && saved && now - saved.at < 2 * 3600e3 && now >= saved.at - 60e3)
       bias = { dir: saved.dir, source: `M15 scan ${Math.max(0, Math.round((now - saved.at) / 60e3))} min ago` };
     if (tf === '15' && A.main.bias && opts.remember !== false) { d.bias[inst] = { dir: A.main.bias, at: now }; save(); }
-    const E = T.evaluate(A, strategy(), { tf, bias, now, orb: d.orb, timed: bars[0] && bars[0].t != null, news: opts.demo ? 'clear' : newsState(now, d.newsOk) });
+    const st = strategy(), remember = opts.remember !== false;
+    const E = T.evaluate(A, st, { tf: opts.demo && st.type === 'dtr' ? '3' : tf, bias, now, orb: d.orb, dtr, inst, remember: remember && !opts.demo,
+      toPrice: sc ? (v) => sc.b + sc.m * v : null, toBar: sc ? (p) => (p - sc.b) / sc.m : null, timed: bars[0] && bars[0].t != null, news: opts.demo ? 'clear' : newsState(now, d.newsOk) });
+    if (remember && !opts.demo && !opts.biasOverride && bars.length >= 30) {
+      (d.tfRead[inst] = d.tfRead[inst] || {})[tf] = { bias: A.main.bias, streak: A.main.streak, at: now }; save(); }
     return { A, E };
   };
+  function demoDtr(real, inst, now, bars) {
+    const at = now - 60e3, last = bars[bars.length - 1].c;
+    return { entry: real.entry, macro: { [inst]: { dir: 1, strength: 'strong', at } }, news: { [inst]: { day: T.ny(now).day, v: 'support' } },
+      h4: { [inst]: { phase: 'active', dir: 1, at, source: 'demo' } }, m30: { [inst]: { dir: 1, at, swings: [], areas: [{ mid: last - 15, half: 4 }] } } };
+  }
   /* Screenshots have no timestamps: the newest candle is treated as "now". */
   T.stamp = function (bars, tf, end) { const ms = +tf * 60e3, last = Math.floor(end / ms) * ms;
     return bars.map((b, i) => ({ ...b, t: last - (bars.length - 1 - i) * ms })); };

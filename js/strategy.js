@@ -18,12 +18,26 @@
     sweep: { name: 'Session liquidity sweep', hint: 'Sweep is mandatory, a POI alone is not enough' },
     orbRange: { name: 'Opening range is set', hint: 'The whole range must be visible on the chart', orb: true },
     orbBreak: { name: 'Breakout of the range', hint: 'First move out of the range today', orb: true },
-    orbFresh: { name: 'Entry still available', hint: 'Not chased, stopped out or already at target', orb: true }
+    orbFresh: { name: 'Entry still available', hint: 'Not chased, stopped out or already at target', orb: true },
+    dtrMacro: { name: 'Macro direction set', hint: 'Macro chooses the side', dtr: true },
+    dtrNews: { name: "Today's news checked", hint: 'Supports, opposes or nothing', dtr: true },
+    dtrH4: { name: 'H4 phase assessed', hint: 'Active, retracing or resuming', dtr: true },
+    dtrM30: { name: 'M30 midpoint area reached', hint: 'Body midpoint of a macro-aligned candle', dtr: true },
+    dtrDisp: { name: 'M3 displacement', hint: 'Strong leg in the macro direction', dtr: true },
+    dtrRetrace: { name: 'Retraced to the 0.50', hint: 'Body to body; never chase', dtr: true },
+    dtrClose: { name: 'Closed confirmation candle', hint: 'Completed candles only', dtr: true },
+    dtrRoom: { name: 'Room to opposing liquidity', hint: 'A realistic target exists', dtr: true },
+    dtrBreak: { name: 'Displacement broke structure', hint: 'Preferred, not compulsory', dtr: true },
+    dtrSupport: { name: 'H4 delivering with macro', hint: 'Active or resuming', dtr: true },
+    dtrOverlap: { name: 'M30 and M3 midpoints overlap', hint: 'Not mandatory', dtr: true }
   };
   const PRESETS = [
     { id: 'm15pro', name: 'M15 Pro Trend Intraday', builtin: true, desc: 'Your playbook: M15 bias, POI or sweep, M1–M5 entry, 1:3 minimum.',
       rules: { bias: 'req', aoi: 'req', trigger: 'req', zone: 'req', rr: 'req', window: 'req', news: 'req', pd: 'bonus', fib: 'bonus', ema: 'bonus' },
       minRR: 3, from: '02:00', to: '10:00' },
+    { id: 'dtr', type: 'dtr', name: 'DTR Method', builtin: true, desc: 'Macro direction, H4 phase, M30 body midpoints, M3 displacement and 0.50 entry.',
+      rules: { dtrMacro: 'req', dtrNews: 'req', dtrH4: 'req', dtrM30: 'req', dtrDisp: 'req', dtrRetrace: 'req', dtrClose: 'req', dtrRoom: 'req', dtrBreak: 'bonus', dtrSupport: 'bonus', dtrOverlap: 'bonus' },
+      minRR: 1, from: '00:00', to: '23:59' },
     { id: 'sweep', name: 'Session Sweep Reversal', builtin: true, desc: 'Sweep, structure shift, zone entry.',
       rules: { sweep: 'req', trigger: 'req', zone: 'req', rr: 'req', window: 'req', news: 'req', pd: 'bonus' },
       minRR: 2, from: '02:00', to: '11:00' },
@@ -109,6 +123,7 @@
   /* ctx: {tf, bias:{dir,source}|null, now, news:'clear'|'blocked'|'unconfirmed', timed:boolean} */
   function evaluate(A, S, ctx) {
     if (S.type === 'orb') return evaluateORB(A, S, ctx);
+    if (S.type === 'dtr') return T.dtr.evaluate(A, S, ctx);
     const b = A.bars, n = b.length, last = b[n - 1], a = A.atr[n - 1] || (last.h - last.l) || 1;
     const usesBias = !!S.rules.bias;
     let dir = 0, biasSrc = '';

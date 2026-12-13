@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#0a0c12"));
+        root.setBackgroundColor(Color.parseColor("#050818"));
         root.setFitsSystemWindows(true);
 
         LinearLayout bar = new LinearLayout(this);
@@ -66,6 +66,21 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     fileCallback = null;
                     return false;
+                }
+                return true;
+            }
+        });
+        // links to PDFs, Google and TradingView open in the phone's browser
+        s.setSupportMultipleWindows(false);
+        web.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri url = request.getUrl();
+                if ("file".equals(url.getScheme())) return false;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, url));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "No app can open this link", Toast.LENGTH_SHORT).show();
                 }
                 return true;
             }

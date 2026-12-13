@@ -4,7 +4,9 @@
   const $ = (s) => document.querySelector(s), view = $('#view'), S = T.store;
   let d = S.load(), tab = 'scan', scan = null, live = null, editing = null;
   const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const TF = [['1', 'M1'], ['5', 'M5'], ['15', 'M15'], ['60', 'H1']];
+  const TF = [['1', 'M1'], ['3', 'M3'], ['5', 'M5'], ['15', 'M15'], ['30', 'M30'], ['60', 'H1'], ['240', 'H4']];
+  const tfName = (v) => (TF.find(t => t[0] === String(v)) || [0, 'M' + v])[1];
+  const isDTR = () => S.strategy().type === 'dtr';
   function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); }
   const commit = () => { if (!S.save()) toast('Could not save: browser storage is unavailable'); };
 
@@ -17,7 +19,7 @@
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      scan = { kind: 'image', canvas: c, data: g.getImageData(0, 0, c.width, c.height), end: Date.now(), cal: [], bias: 0 };
+      scan = { kind: 'image', canvas: c, data: g.getImageData(0, 0, c.width, c.height), end: Date.now(), cal: [], bias: 0, tf: d.profile.tf };
       tab = 'scan'; process(); render(); scrollTo(0, 0);
     };
     img.onerror = () => toast('That file is not a readable image');
@@ -26,16 +28,17 @@
   function process() {
     if (!scan) return;
     if (scan.kind === 'image') {
+      const tf = scan.tf || d.profile.tf;
       const r = T.vision.read(scan.data, d.crop, d.colors);
       scan.read = r; scan.error = null;
       scan.axis = T.axis.read(scan.data, d.crop);
       if (r.bars.length < 30 || r.quality < 0.6) { scan.error = `Chart unclear: ${r.bars.length} candles read. Use a candlestick chart with 60+ candles, adjust the chart area, or pick the candle colors.`; scan.result = null; return; }
-      scan.bars = T.stamp(r.bars, d.profile.tf, scan.end);
+      scan.bars = T.stamp(r.bars, tf, scan.end);
     }
     /* Old data and the demo never overwrite the saved M15 bias. */
     const now = scan.kind === 'image' ? scan.end : scan.bars[scan.bars.length - 1].t;
     scan.now = now;
-    scan.result = T.run(scan.bars, { now, tf: scan.tf, demo: scan.demo, biasOverride: scan.bias || (scan.demo ? 1 : 0), remember: scan.kind === 'image' && Math.abs(Date.now() - now) < 15 * 60e3 });
+    scan.result = T.run(scan.bars, { scale: scaleOf(), now, tf: scan.tf, demo: scan.demo, biasOverride: scan.bias || (scan.demo ? 1 : 0), remember: scan.kind === 'image' && Math.abs(Date.now() - now) < 15 * 60e3 });
   }
   /* price = b + m * pixelValue */
   function scaleOf() {
@@ -83,7 +86,7 @@
       const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight;
       const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(video, 0, 0);
       const same = scan && scan.live;
-      scan = { kind: 'image', live: true, canvas: c, data: g.getImageData(0, 0, c.width, c.height), end: Date.now(), cal: same ? scan.cal : [], calDecimals: same ? scan.calDecimals : 0, bias: same ? scan.bias : 0 };
+      scan = { kind: 'image', live: true, tf: d.profile.tf, canvas: c, data: g.getImageData(0, 0, c.width, c.height), end: Date.now(), cal: same ? scan.cal : [], calDecimals: same ? scan.calDecimals : 0, bias: same ? scan.bias : 0 };
       process(); runAlerts(); if (tab === 'scan' && !tap) render();
     };
     live = { stream, timer: setInterval(grab, d.liveSeconds * 1000) };
@@ -153,7 +156,29 @@
   }
   /* ---------- views ---------- */
   const chips = (act, opts, cur) => `<div class="chips">${opts.map(([v, l]) => `<button data-act="${act}" data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>`;
+  function dtrCard() {
+    const inst = d.profile.instrument, K = T.dtr.context(d.dtr, inst, Date.now()), m = K.macro;
+    const head = (n, done, title) => `<div class="dstep ${done ? 'done' : ''}"><i>${done ? '✓' : n}</i><b>${title}</b></div>`;
+    const phases = chips('dtr-h4', Object.entries(T.dtr.PHASES), K.h4 ? K.h4.phase : '');
+    return `<div class="card feature"><h2>DTR · ${esc(inst)}</h2>
+      ${chips('inst', Object.keys(S.INSTRUMENTS).map(k => [k, k]), inst)}
+      ${head(1, m && K.news, 'Macro and news (your call)')}
+      ${chips('dtr-dir', [[1, 'Bullish'], [-1, 'Bearish'], [0, 'Unclear']], m ? m.dir : 0)}
+      ${m ? chips('dtr-strength', [['strong', 'Strong bias'], ['weak', 'Weak bias']], m.strength) +
+        `<p class="mute">Today's news vs your bias</p>` + chips('dtr-news', [['support', 'Supports'], ['oppose', 'Opposes'], ['none', 'Nothing major']], K.news || '') +
+        `<label>Thesis in one sentence<input data-thesis maxlength="140" value="${esc(m.note || '')}" placeholder="Why this direction?"></label>` : '<p class="mute">Gold view: further Fed tightening expected tends to pressure it; further easing tends to support it.</p>'}
+      ${head(2, K.h4 && K.h4.phase !== 'unclear', 'H4 phase')}
+      ${m ? `<button class="wide" data-act="dtr-scan" data-v="240">Scan H4 chart</button><p class="mute">or pick it yourself</p>${phases}` : '<p class="mute">Set the direction first.</p>'}
+      ${head(3, K.m30 && K.m30.areas.length, 'M30 midpoints')}
+      ${m ? `<button class="wide" data-act="dtr-scan" data-v="30">Scan M30 chart</button>
+        ${K.m30 && K.m30.areas.length ? `<p class="mute">Saved: ${K.m30.areas.map((z, i) => `<button class="pill" data-act="dtr-rm-mid" data-v="${i}">${z.mid.toFixed(2)} ✕</button>`).join(' ')}</p>` : ''}
+        <div class="row nowrap"><input id="dtr-mid" type="number" inputmode="decimal" step="any" placeholder="Or type a midpoint price"><button data-act="dtr-add-mid">Add</button></div>` : ''}
+      ${head(4, false, 'M3 entry')}
+      ${m ? '<button class="primary wide" data-act="dtr-scan" data-v="3">Scan M3 chart</button>' : ''}
+      <p class="mute" style="margin-top:10px">Entry style</p>${chips('dtr-entry', [['confirmed', 'Confirmed (beginner)'], ['direct', 'Direct (H4 active)']], d.dtr.entry)}</div>`;
+  }
   function contextCard() {
+    if (isDTR()) return dtrCard();
     const p = d.profile, today = T.ny(Date.now()).day, saved = d.bias[p.instrument];
     const age = saved ? Math.round((Date.now() - saved.at) / 60e3) : null;
     return `<div class="card"><h2>Before you scan</h2>
@@ -186,11 +211,27 @@
       ${row('entry', 'ENTRY', p.entry, '', p.market ? 'price is here' : 'limit order')}
       ${row('sl', 'STOP LOSS', p.stop, 'SHORT', pts(p.entry, p.stop) + ' pts')}
       ${row('tp', 'TAKE PROFIT', p.target, 'LONG', pts(p.target, p.entry) + ' pts · 1:' + p.rr.toFixed(1))}
-      <div class="plan"><div><span>SIZE</span><b>${size ? size.qty + ' ' + esc(d.profile.instrument) : '—'}</b></div><div><span>RISK</span><b>$${size ? Math.round(size.qty * size.per) : 0}</b></div><div><span>CLOSE 50% AT</span><b>${P(p.partial)}</b></div></div>
+      <div class="plan"><div><span>SIZE</span><b>${size ? size.qty + ' ' + esc(d.profile.instrument) : '—'}</b></div><div><span>RISK</span><b>$${size ? Math.round(size.qty * size.per) : 0}</b></div><div><span>${p.beAt == null ? 'CLOSE 50% AT' : 'STOP TO ENTRY AT'}</span><b>${P(p.partial)}</b></div></div>
       ${size && size.qty === 0 ? `<p class="SHORT" style="margin-top:8px">One contract risks $${Math.round(size.per)}, above your $${Math.round(size.budget)} limit. Skip it or use a micro.</p>` : ''}
+      ${p.others && p.others.length ? `<p class="mute" style="margin-top:8px">Further liquidity targets: ${p.others.map(v => P(v)).join(' · ')}</p>` : ''}
       ${p.breakeven == null ? '' : `<p class="mute" style="margin-top:8px">Move stop to breakeven past ${P(p.breakeven)}.</p>`}
       <div class="grid" style="margin-top:12px"><button class="primary" data-act="arm">Alert me on these</button><button data-act="log">Save to journal</button>
       <button data-act="share">Share</button><button data-act="mail">Email me this</button></div></div>`;
+  }
+  function smcDash(r) {
+    const bars = r.A.bars, now = bars[bars.length - 1].t, inst = d.profile.instrument, chartTf = +(scan.tf || d.profile.tf);
+    const cls = (v) => v === 1 ? 'LONG' : v === -1 ? 'SHORT' : 'mute', dir = (v) => v === 1 ? 'Bullish' : v === -1 ? 'Bearish' : 'Neutral';
+    const line = (tf, c, a, b) => `<div class="row between level"><span>${tf}</span><b class="${c}">${a}</b><span class="mute">${b}</span></div>`;
+    const ctx = T.htfContext(bars);
+    let h = [['Weekly', ctx.weekly], ['Daily', ctx.daily]].map(([n, c]) => c ? line(n, cls(c.dir), dir(c.dir), c.text) : line(n, 'mute', '—', 'Not enough history on screen')).join('');
+    for (const [name, mins] of [['H4', 240], ['M15', 15], ['M1', 1]]) {
+      let s = null, note = '';
+      if (mins >= chartTf && mins % chartTf === 0) { const agg = mins === chartTf ? bars : T.aggregate(bars, mins); if (agg.length >= 30) s = T.structure(agg); }
+      const saved = (d.tfRead[inst] || {})[mins];
+      if (!s && saved && Math.abs(now - saved.at) < Math.max(2 * 3600e3, mins * 3 * 60e3)) { s = saved; note = ' · saved scan'; }
+      h += s ? line(name, cls(s.bias), dir(s.bias), T.stage(s.bias, s.streak) + note) : line(name, 'mute', '—', `Scan your ${name} chart`);
+    }
+    return `<div class="card"><h2>SMC dashboard</h2>${h}</div>`;
   }
   function readCards(r, P) {
     const A = r.A, E = r.E, n = A.bars.length, last = A.bars[n - 1], v = last.c;
@@ -204,6 +245,7 @@
       const lv = {}; for (const l of A.liq.levels) if (l.taken == null) lv[l.name] = l.price;
       if (E.orb) { lv['OR high'] = E.orb.high; lv['OR low'] = E.orb.low; }
       const rows = Object.entries(lv).sort((a, b) => b[1] - a[1]);
+      h += smcDash(r);
       if (rows.length) h += `<div class="card"><h2>Key levels</h2>${rows.map(([name, x]) => { const dist = P.num(x) - P.num(v);
         return `<div class="row between level"><span>${esc(name)}</span><span><b>${P(x)}</b> <span class="mute">${dist >= 0 ? '▲' : '▼'} ${P.fmt(Math.abs(dist))}</span></span><button class="sm ghost" data-act="level-alert" data-v="${P(x)}:${dist >= 0 ? 'above' : 'below'}:${esc(name)}">🔔</button></div>`; }).join('')}</div>`;
     }
@@ -213,13 +255,15 @@
     const st = S.strategy();
     if (!scan) return `<h1>${d.profile.name ? 'Ready, ' + esc(d.profile.name) : 'Scan any chart'}</h1>
       <div class="plan clockbar" id="sessions">${sessions()}</div>
+      ${isDTR() ? dtrCard() : ''}
       <button class="hero primary" data-act="upload">Scan a chart screenshot<small>TradingView, AlphaTrader, MT5, any candlestick chart</small></button>
       <div class="grid" style="margin-bottom:12px"><button data-act="paste">Paste screenshot</button>
       ${canCapture() ? '<button data-act="live">Watch screen live</button>' : '<button data-act="demo">Try the demo</button>'}
       <button data-act="csv">Import price CSV</button>${canCapture() ? '<button data-act="demo">Try the demo</button>' : '<button data-act="help">How it works</button>'}</div>
       ${riskBanner()}
       <div class="card"><div class="row between"><div><h2>Active strategy</h2><b>${esc(st.name)}</b></div><button class="sm" data-act="go" data-v="strategies">Change</button></div></div>
-      ${contextCard()}
+      ${isDTR() ? '' : contextCard()}
+      ${d.email.on ? '' : '<button class="wide promo" data-act="go" data-v="alerts">Set up email alerts · 5 minutes</button>'}
       <div class="card"><details><summary>Position size calculator</summary><div class="grid" style="margin-top:10px"><label>Entry<input id="c-entry" type="number" inputmode="decimal" step="any"></label><label>Stop<input id="c-stop" type="number" inputmode="decimal" step="any"></label></div><p id="c-out" class="mute">Uses your account, risk % and ${esc(d.profile.instrument)} point value.</p></details></div>`;
     const r = scan.result, E = r && r.E, P = pricer();
     let h = `<div class="row between" style="margin-bottom:10px"><button class="sm ghost" data-act="clear">← New scan</button>${live ? '<button class="sm danger" data-act="stop">● Stop live watch</button>' : `<span class="badge">${esc(scan.label || (scan.kind === 'image' ? scan.read.bars.length + ' candles read' : ''))}</span>`}</div>`;
@@ -239,7 +283,7 @@
       <div class="row"><button class="sm" data-act="zoom">Zoom</button>${scan.kind === 'image' ? '<button class="sm" data-act="cal">Set prices</button>' + (location.protocol === 'file:' ? '' : '<button class="sm" data-act="save-img">Save</button>') : ''}</div></div>
       <div class="chartwrap" id="wrap"><canvas id="chart"></canvas></div>`;
     if (E) h += readCards(r, P) + `<div class="card"><h2>Checklist</h2>${E.rules.map(x => `<div class="rule ${x.status}"><i>${{ pass: '✓', fail: '✕', wait: '…', na: '–' }[x.status]}</i><div>${esc(x.name)}${x.required ? '' : ' <span class="mute">(bonus)</span>'}<small>${esc(x.note)}</small></div></div>`).join('')}</div>`;
-    h += contextCard() + (st.type === 'orb' ? '' : `<div class="card"><h2>Bias override</h2>${chips('bias', [[0, 'Auto'], [1, 'Bullish'], [-1, 'Bearish']], scan.bias)}</div>`);
+    h += contextCard() + (st.type === 'orb' || st.type === 'dtr' ? '' : `<div class="card"><h2>Bias override</h2>${chips('bias', [[0, 'Auto'], [1, 'Bullish'], [-1, 'Bearish']], scan.bias)}</div>`);
     if (scan.kind === 'image') {
       const sl = (k, l) => `<label>${l}<input type="range" min="0" max="0.45" step="0.01" value="${d.crop[k]}" data-crop="${k}"></label>`;
       h += `<div class="card"><details ${scan.error ? 'open' : ''}><summary>Reading looks off?</summary><p class="mute" style="margin:8px 0">Trim away price labels, menus and volume. The price labels are still read from the right edge.</p>
@@ -254,7 +298,7 @@
       return `<h1>${s.isNew ? 'New strategy' : 'Edit strategy'}</h1><div class="card">
         <label>Name<input id="s-name" value="${esc(s.name)}"></label>
         <div class="grid3"><label>Min R:R<input id="s-rr" type="number" step="0.5" min="1" value="${s.minRR}"></label><label>From (ET)<input id="s-from" type="time" value="${s.from}"></label><label>To (ET)<input id="s-to" type="time" value="${s.to}"></label></div></div>
-        <div class="card"><h2>Rules</h2>${Object.entries(T.RULES).filter(([, r]) => !r.orb).map(([k, r]) => `<label>${esc(r.name)} <span class="mute">· ${esc(r.hint)}</span><select data-rule="${k}">${[['off', 'Off'], ['req', 'Required'], ['bonus', 'Bonus (raises grade)']].map(([v, l]) => `<option value="${v}" ${(s.rules[k] || 'off') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div>
+        <div class="card"><h2>Rules</h2>${Object.entries(T.RULES).filter(([, r]) => !r.orb && !r.dtr).map(([k, r]) => `<label>${esc(r.name)} <span class="mute">· ${esc(r.hint)}</span><select data-rule="${k}">${[['off', 'Off'], ['req', 'Required'], ['bonus', 'Bonus (raises grade)']].map(([v, l]) => `<option value="${v}" ${(s.rules[k] || 'off') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`).join('')}</div>
         <div class="grid"><button data-act="cancel">Cancel</button><button class="primary" data-act="save-strategy">Save</button></div>`;
     }
     const names = { structure: 'Swing structure · BOS / CHoCH', internal: 'Internal structure', ob: 'Order blocks', fvg: 'Fair value gaps', liquidity: 'Liquidity · PDH/PDL · sweeps', sessions: 'Asia / London / NY sessions', fib: 'Fib 0.5 / 0.618 / 0.786', volume: 'Volume profile (CSV data only)' };
@@ -263,9 +307,10 @@
       ${pick('entry', 'Entry', [['close', 'Candle close outside'], ['break', 'Touch of the level']])}${pick('stop', 'Stop loss', [['range', 'Other side of range'], ['mid', 'Middle of range']])}${pick('targetR', 'Take profit', [[1, '1R'], [1.5, '1.5R'], [2, '2R'], [3, '3R']])}</div>`;
     return `<h1>Strategies</h1>${S.strategies().map(s => { const on = s.id === d.strategyId; return `<div class="card ${on ? 'active' : ''}"><b>${esc(s.name)}</b><p class="mute">${esc(s.desc || 'Custom strategy')}</p>
       <div class="row" style="margin-top:10px"><button class="sm ${on ? 'primary' : ''}" data-act="use" data-v="${esc(s.id)}">${on ? '✓ Active' : 'Use'}</button>
-      ${s.type === 'orb' ? '' : `<button class="sm" data-act="edit" data-v="${esc(s.id)}">${s.builtin ? 'Duplicate' : 'Edit'}</button>`}${s.builtin ? '' : `<button class="sm danger" data-act="del" data-v="${esc(s.id)}">Delete</button>`}</div>${s.type === 'orb' && on ? orbSettings : ''}</div>`; }).join('')}
+      ${s.type ? '' : `<button class="sm" data-act="edit" data-v="${esc(s.id)}">${s.builtin ? 'Duplicate' : 'Edit'}</button>`}${s.builtin ? '' : `<button class="sm danger" data-act="del" data-v="${esc(s.id)}">Delete</button>`}</div>${s.type === 'orb' && on ? orbSettings : ''}${s.type === 'dtr' && on ? '<p class="mute" style="margin-top:10px">Run the four steps on the Scan tab. Full rules are under Resources.</p>' : ''}</div>`; }).join('')}
       <button class="wide" style="margin-bottom:16px" data-act="new">+ Build a strategy</button>
       <div class="card"><h2>Chart layers</h2><p class="mute" style="margin-bottom:6px">Shown when the chart is set to “All layers”.</p>${Object.entries(names).map(([k, l]) => `<label class="switch">${l}<input type="checkbox" data-on="${k}" ${d.on[k] ? 'checked' : ''}></label>`).join('')}
+      <label class="switch">Order blocks: bias-aligned only<input type="checkbox" data-set="obAligned" ${d.obAligned ? 'checked' : ''}></label>
       <label class="switch">Entry / SL / TP lines<input type="checkbox" data-set="showPlan" ${d.showPlan ? 'checked' : ''}></label></div>
       <div class="card"><h2>Indicators</h2>${d.indicators.map((i, n) => `<label class="switch"><span style="color:${esc(i.color)}">● ${esc(i.type.toUpperCase())} ${i.period}</span><span class="row"><button class="sm ghost danger" data-act="rm-ind" data-v="${n}">Remove</button><input type="checkbox" data-ind="${n}" ${i.on ? 'checked' : ''}></span></label>`).join('')}
       <div class="grid3" style="margin-top:12px"><label>Type<select id="i-type"><option value="ema">EMA</option><option value="sma">SMA</option><option value="bb">Bollinger</option><option value="donchian">Donchian</option></select></label><label>Length<input id="i-len" type="number" value="100" min="2" max="500"></label><label>Color<input id="i-col" type="color" value="#38bdf8"></label></div>
@@ -279,17 +324,13 @@
       <label class="switch">Sound<input type="checkbox" data-set="sound" ${d.sound ? 'checked' : ''}></label>
       <label class="switch">Track entry, SL and TP of new setups<input type="checkbox" data-set="autoTrade" ${d.autoTrade ? 'checked' : ''}></label>
       <div class="grid" style="margin-top:10px"><button data-act="notify-on">${state === 'granted' ? '✓ Allowed' : 'Allow notifications'}</button><button data-act="notify-test">Send test</button></div>
-      <p class="mute" style="margin-top:10px">Alerts fire only while T58 can see your chart: the Android floating scanner on auto watch, or live watch on a computer. For alerts with your phone locked, add the TradingView script in the repo’s <b>tradingview</b> folder.</p></div>
+      <p class="mute" style="margin-top:10px">Alerts fire only while T58 can see your chart: the Android floating scanner on auto watch, or live watch on a computer. For alerts with your phone locked, use TradingView (steps below).</p></div>
       ${t ? `<div class="card active"><h2>Tracking</h2><b class="${t.dir === 1 ? 'LONG' : 'SHORT'}">${t.dir === 1 ? 'LONG' : 'SHORT'} ${esc(t.inst)}</b> <span class="badge">${t.stage === 'open' ? 'in trade' : 'waiting for entry'}</span>
         <p>Entry ${P(t.entry)} · SL ${P(t.stop)} · TP ${P(t.target)}</p><button class="sm danger" data-act="untrack" style="margin-top:8px">Stop tracking</button></div>` : ''}
       <div class="card"><h2>Price alert</h2><p class="mute">Instrument: ${esc(d.profile.instrument)}</p><div class="grid"><label>Price<input id="a-price" type="number" inputmode="decimal" step="any"></label><label>When price is<select id="a-cond"><option value="above">At or above</option><option value="below">At or below</option></select></label></div>
       <label>Note (optional)<input id="a-note" maxlength="60"></label><button class="primary wide" data-act="add-alert">+ Add alert</button>
       ${d.priceAlerts.length ? [...d.priceAlerts].reverse().map(a => `<div class="row between level"><span class="${a.active ? '' : 'mute'}">${esc(a.inst)} ${a.cond === 'above' ? '▲' : '▼'} <b>${P(a.level)}</b> <small class="mute">${esc(a.note)}${a.active ? '' : ' · triggered'}</small></span><button class="sm ghost danger" data-act="rm-alert" data-v="${a.id}">Remove</button></div>`).join('') : ''}</div>
-      <div class="card"><h2>Email alerts</h2><p class="mute" style="margin-bottom:10px">Free, sent by your own Google account. Follow the four steps at the top of <b>email/Code.gs</b> in the repo, then paste the URL here.</p>
-      <label>Script URL<input type="url" data-email="url" value="${esc(e.url)}" placeholder="https://script.google.com/macros/s/…/exec"></label>
-      <label>Token (same as in the script)<input type="password" data-email="token" value="${esc(e.token)}"></label>
-      <label class="switch">Email every alert<input type="checkbox" data-email="on" ${e.on ? 'checked' : ''}></label>
-      <button class="wide" data-act="mail-test">Send test email</button></div>`;
+      ${T.guide.emailCard(d, esc)}`;
   }
   function journalView() {
     const j = d.journal, done = j.filter(x => x.result), wins = done.filter(x => x.result === 'win'), losses = done.filter(x => x.result === 'loss');
@@ -301,7 +342,7 @@
       <p class="mute" style="margin-top:8px">Before fees and slippage.${done.length < 30 ? ' Under 30 closed trades is too few to judge a strategy.' : ''}</p>
       ${Object.entries(by).map(([k, v]) => `<div class="row between level"><span>${esc(k)}</span><span>${v.n} trades · <b class="${v.r >= 0 ? 'LONG' : 'SHORT'}">${v.r >= 0 ? '+' : ''}${v.r.toFixed(1)}R</b></span></div>`).join('')}
       ${j.length && location.protocol !== 'file:' ? '<button class="sm wide" data-act="export-csv">Export CSV</button>' : ''}</div>
-      ${j.length ? [...j].reverse().map(x => `<div class="card"><div class="row between"><b class="${x.verdict}">${x.verdict} ${esc(x.inst)} · M${esc(x.tf)}</b><span class="mute">${new Date(x.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></div>
+      ${j.length ? [...j].reverse().map(x => `<div class="card"><div class="row between"><b class="${x.verdict}">${x.verdict} ${esc(x.inst)} · ${esc(tfName(x.tf))}</b><span class="mute">${new Date(x.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></div>
       <p class="mute">${esc(x.strategy)} · 1:${x.rr.toFixed(1)}${x.entry ? ` · ${x.entry} / ${x.stop} / ${x.target}` : ''}</p>
       <div class="chips" style="margin-top:8px">${['win', 'loss', 'be'].map(v => `<button data-act="result" data-v="${x.at}:${v}" class="${x.result === v ? 'on' : ''}">${v === 'be' ? 'Breakeven' : v[0].toUpperCase() + v.slice(1)}</button>`).join('')}<button data-act="rm-log" data-v="${x.at}">Delete</button></div></div>`).join('') : '<div class="card mute">Save a setup from a scan and mark how it went. That is how you find out whether the strategy actually pays.</div>'}`;
   }
@@ -323,9 +364,18 @@
   }
   function render() {
     const wrap = $('#wrap'), zoomed = wrap && wrap.classList.contains('zoom');
-    view.innerHTML = { scan: scanView, strategies: strategiesView, alerts: alertsView, journal: journalView, settings: settingsView }[tab]();
+    view.innerHTML = { scan: scanView, resources: T.guide.resourcesView, strategies: strategiesView, alerts: alertsView, journal: journalView, settings: settingsView }[tab]();
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     if (tab === 'scan' && scan) { if (zoomed) $('#wrap').classList.add('zoom'); paint(); if (zoomed) $('#wrap').scrollLeft = $('#wrap').scrollWidth; }
+  }
+  /* script text is fetched ahead of the tap so the clipboard write happens inside the tap */
+  const files = {};
+  if (location.protocol.startsWith('http')) for (const p of ['tradingview/t58_smc_suite.pine', 'tradingview/t58_orb_alerts.pine'])
+    fetch(p).then(r => r.ok ? r.text() : null).then(t => { if (t) files[p] = t; }).catch(() => {});
+  function copyText(text, done) {
+    const old = () => { const a = document.createElement('textarea'); a.value = text; document.body.appendChild(a); a.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* not supported */ } a.remove(); toast(ok ? done : 'Copy was blocked by this browser'); };
+    navigator.clipboard ? navigator.clipboard.writeText(text).then(() => toast(done), old) : old();
   }
   function download(name, href) { const a = document.createElement('a'); a.href = href; a.download = name; a.click(); }
 
@@ -341,7 +391,7 @@
       if (tap.points.length < 2) return toast('Now tap a second level, far from the first');
       const [a, b] = tap.points;
       if ((b.p - a.p) / (b.v - a.v) <= 0 || !Number.isFinite((b.p - a.p) / (b.v - a.v))) { tap = null; return toast('Those two do not fit: the higher point must have the higher price. Try again.'); }
-      scan.cal = tap.points; scan.calDecimals = tap.decimals; scan.live = false; tap = null; render(); toast('Prices set for this chart');
+      scan.cal = tap.points; scan.calDecimals = tap.decimals; scan.live = false; tap = null; process(); render(); toast('Prices set for this chart');
     } else {
       const px = scan.data.data, k = (Math.round(y) * cv.width + Math.round(x)) * 4, col = [px[k], px[k + 1], px[k + 2]];
       if (!tap.up) { tap.up = col; return toast('Now tap the body of a DOWN candle'); }
@@ -351,12 +401,14 @@
   const ticketText = () => { const E = scan.result.E, p = E.plan, P = pricer();
     return { title: `${E.verdict === 'WAIT' ? 'Watch' : E.verdict} ${d.profile.instrument}`, body: `Entry ${P(p.entry)} | SL ${P(p.stop)} | TP ${P(p.target)} | 1:${p.rr.toFixed(1)} | ${S.strategy().name}` }; };
 
+  /* after a DTR setting changes, re-evaluate only an execution chart so a scan is never re-labelled */
+  const refresh = () => { commit(); if (scan) process(); render(); };
   const actions = {
     upload: () => $('#file').click(), csv: () => $('#csv').click(), paste, demo, live: startLive, stop: stopLive,
     help: () => toast('Screenshot a chart with the price labels showing, then tap Scan.'),
     go: (v) => { tab = v; render(); }, clear: () => { stopLive(); scan = null; tap = null; render(); },
     inst: (v) => { d.profile.instrument = v; commit(); process(); render(); },
-    tf: (v) => { d.profile.tf = v; commit(); if (scan && scan.kind === 'image') process(); render(); },
+    tf: (v) => { d.profile.tf = v; commit(); if (scan && scan.kind === 'image') { scan.tf = v; process(); } render(); },
     bias: (v) => { scan.bias = +v; process(); render(); },
     view: (v) => { d.view = v; commit(); render(); },
     news: () => { const t = T.ny(Date.now()).day; d.newsOk = d.newsOk === t ? null : t; commit(); process(); render(); },
@@ -381,7 +433,21 @@
     untrack: () => { d.trade = null; commit(); render(); },
     'notify-on': () => askNotify(false),
     'notify-test': () => notify('T58 test', 'Notifications are working'),
-    'mail-test': () => { toast('Sending…'); T.alerts.email(d, 'test', 'Email alerts are working.').then(() => toast('Sent. Check your inbox.'), e => toast('Not confirmed: ' + e.message + '. Check your inbox.')); },
+    'mail-test': () => { toast('Sending…'); T.alerts.email(d, 'test', 'Email alerts are working.').then(() => { d.email.on = true; commit(); render(); toast('Sent. Email alerts are now on. Check your inbox.'); }, e => toast('Not confirmed: ' + e.message + '. Check your inbox.')); },
+    'copy-script': () => { if (!d.email.token || d.email.token.length < 12) { d.email.token = T.guide.newToken(); commit(); }
+      copyText(T.guide.code(d.email.token), 'Script copied. Now do step 2.'); },
+    'copy-file': (v) => files[v] ? copyText(files[v], 'Script copied') : window.open('https://github.com/okmantz/T58-TRADE-ENGINE/blob/main/' + v, '_blank'),
+    'dtr-dir': (v) => { const i = d.profile.instrument; if (+v === 0) delete d.dtr.macro[i]; else d.dtr.macro[i] = { strength: 'strong', note: '', ...d.dtr.macro[i], dir: +v, at: Date.now() }; refresh(); },
+    'dtr-strength': (v) => { d.dtr.macro[d.profile.instrument].strength = v; refresh(); },
+    'dtr-news': (v) => { d.dtr.news[d.profile.instrument] = { day: T.ny(Date.now()).day, v }; refresh(); },
+    'dtr-h4': (v) => { const i = d.profile.instrument; d.dtr.h4[i] = { phase: v, dir: d.dtr.macro[i].dir, at: Date.now(), source: 'your call' }; refresh(); },
+    'dtr-entry': (v) => { d.dtr.entry = v; refresh(); },
+    'dtr-add-mid': () => { const v = parseFloat($('#dtr-mid').value), i = d.profile.instrument; if (!Number.isFinite(v)) return toast('Enter a price');
+      const K = T.dtr.context(d.dtr, i, Date.now());
+      d.dtr.m30[i] = { dir: K.dir, at: Date.now(), swings: K.m30 ? K.m30.swings : [], areas: (K.m30 ? K.m30.areas : []).concat({ mid: v, half: (S.strategy() && (['GC', 'MGC'].includes(i) ? 1.5 : ['NQ', 'MNQ'].includes(i) ? 10 : ['ES', 'MES'].includes(i) ? 2 : v * 0.0005)) }) }; refresh(); },
+    'dtr-rm-mid': (v) => { d.dtr.m30[d.profile.instrument].areas.splice(+v, 1); refresh(); },
+    /* set the timeframe and open the file picker in one tap; a chart already loaded is not re-read as another timeframe */
+    'dtr-scan': (v) => { d.profile.tf = v; commit(); $('#file').click(); },
     log: () => { const E = scan.result.E, p = E.plan, P = pricer();
       d.journal.push({ at: Date.now(), verdict: E.verdict, inst: d.profile.instrument, tf: scan.tf || d.profile.tf, strategy: S.strategy().name, rr: p.rr, entry: P && P(p.entry), stop: P && P(p.stop), target: P && P(p.target) });
       commit(); toast(S.today(Date.now()).stop || 'Saved to journal'); },
@@ -430,6 +496,7 @@
     else if (t.id === 'backup' && t.files[0]) { t.files[0].text().then(x => { const o = JSON.parse(x); if (!o.profile) throw 0; d = S.replace(o); render(); toast('Backup restored'); }).catch(() => toast('Not a T58 backup file')); t.value = ''; }
     else if (t.dataset.on) { d.on[t.dataset.on] = val; commit(); }
     else if (t.dataset.ind) { d.indicators[+t.dataset.ind].on = val; commit(); }
+    else if (t.dataset.thesis !== undefined) { d.dtr.macro[d.profile.instrument].note = val.trim(); commit(); }
     else if (t.dataset.set) { d[t.dataset.set] = t.dataset.set === 'liveSeconds' ? Math.max(10, +val || 15) : val; commit(); process(); }
     else if (t.dataset.orb) { const k = t.dataset.orb; d.orb[k] = k === 'minutes' || k === 'targetR' ? +val : val || d.orb[k]; commit(); process(); render(); }
     else if (t.dataset.limit) { d.limits[t.dataset.limit] = Math.max(0, +val || 0); commit(); }
