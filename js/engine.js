@@ -137,6 +137,20 @@
     }
     return { levels, sweeps, boxes };
   }
+  /* Opening range for the newest candle's New York day. `open` is minutes after midnight ET. */
+  function openingRange(b, open, minutes) {
+    const n = b.length;
+    if (!n || b[0].t == null) return null;
+    const day = ny(b[n - 1].t).day, tf = Math.max(1, Math.round(step(b.slice(-20)) / 60e3));
+    const idx = [];
+    for (let i = n - 1; i >= 0; i--) { const t = ny(b[i].t); if (t.day !== day) break; if (t.min >= open) idx.unshift(i); }
+    if (!idx.length) return { state: ny(b[n - 1].t).min < open ? 'before' : 'hidden', tf };
+    if (tf > minutes) return { state: 'tf', tf };
+    if (ny(b[idx[0]].t).min >= open + tf) return { state: 'hidden', tf };
+    const inside = idx.filter(i => ny(b[i].t).min < open + minutes), after = idx.filter(i => ny(b[i].t).min >= open + minutes);
+    const high = Math.max(...inside.map(i => b[i].h)), low = Math.min(...inside.map(i => b[i].l));
+    return { state: after.length ? 'done' : 'forming', tf, start: inside[0], end: inside[inside.length - 1], high, low, after };
+  }
   function step(b) { return b.length > 1 ? Math.max(1, (b[b.length - 1].t - b[0].t) / (b.length - 1)) : 60e3; }
 
   function analyze(b, o = {}) {
@@ -148,5 +162,5 @@
     return { bars: b, main, internal, fvgs: gaps, obs, liq: liquidity(b), atr: atr(b),
       ema20: ema(c, 20), ema50: ema(c, 50), ema200: ema(c, 200), rsi: rsi(c), closes: c };
   }
-  Object.assign(T, { ema, sma, atr, rsi, structure, phase, fvgs, orderBlocks, zoneState, liquidity, analyze, ny, tradeDay, SESSIONS });
+  Object.assign(T, { ema, sma, atr, rsi, structure, phase, fvgs, orderBlocks, zoneState, liquidity, openingRange, analyze, ny, tradeDay, SESSIONS });
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

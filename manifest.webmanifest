@@ -3,7 +3,9 @@
   "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#0a0c12", "theme_color": "#0a0c12",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
   ],
   "share_target": { "action": "share", "method": "POST", "enctype": "multipart/form-data", "params": { "files": [{ "name": "image", "accept": ["image/*"] }] } }
 }

@@ -1,14 +1,19 @@
 package com.t58.engine;
 
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -18,7 +23,7 @@ import android.widget.LinearLayout;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
-    private static final int REQ_CAPTURE = 1, REQ_FILE = 2, REQ_NOTIFY = 3;
+    private static final int REQ_CAPTURE = 1, REQ_FILE = 2, REQ_NOTIFY = 3, REQ_FIRST = 4;
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
 
@@ -46,6 +51,11 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
+        s.setTextZoom(100);
+        web.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void notify(String title, String body) { runOnUiThread(() -> post(title, body)); }
+        }, "AndroidApp");
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
@@ -63,6 +73,23 @@ public class MainActivity extends Activity {
         web.loadUrl("file:///android_asset/web/index.html");
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_FIRST);
+    }
+
+    private void post(String title, String body) {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        nm.createNotificationChannel(new NotificationChannel("setup", "Setup and price alerts", NotificationManager.IMPORTANCE_HIGH));
+        nm.notify(title.hashCode(), new Notification.Builder(this, "setup").setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(title).setContentText(body).setAutoCancel(true).build());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // the overlay may have added trades or changed settings while we were away
+        if (web != null) web.evaluateJavascript("window.T58&&T58.refresh&&T58.refresh()", null);
     }
 
     private void startFlow() {
@@ -81,7 +108,11 @@ public class MainActivity extends Activity {
 
     private void askCapture() {
         MediaProjectionManager m = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-        startActivityForResult(m.createScreenCaptureIntent(), REQ_CAPTURE);
+        // On Android 14+ ask for the entire screen: a single-app capture would put the levels in the wrong place.
+        Intent ask = Build.VERSION.SDK_INT >= 34
+                ? m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                : m.createScreenCaptureIntent();
+        startActivityForResult(ask, REQ_CAPTURE);
     }
 
     @Override

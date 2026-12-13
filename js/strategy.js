@@ -15,7 +15,10 @@
     trend200: { name: 'Price on the right side of 200 EMA', hint: 'Needs 200+ candles' },
     emacross: { name: '20 EMA over/under 50 EMA', hint: 'Momentum alignment' },
     rsi: { name: 'RSI not stretched', hint: 'Long below 70, short above 30' },
-    sweep: { name: 'Session liquidity sweep', hint: 'Sweep is mandatory, a POI alone is not enough' }
+    sweep: { name: 'Session liquidity sweep', hint: 'Sweep is mandatory, a POI alone is not enough' },
+    orbRange: { name: 'Opening range is set', hint: 'The whole range must be visible on the chart', orb: true },
+    orbBreak: { name: 'Breakout of the range', hint: 'First move out of the range today', orb: true },
+    orbFresh: { name: 'Entry still available', hint: 'Not chased, stopped out or already at target', orb: true }
   };
   const PRESETS = [
     { id: 'm15pro', name: 'M15 Pro Trend Intraday', builtin: true, desc: 'Your playbook: M15 bias, POI or sweep, M1–M5 entry, 1:3 minimum.',
@@ -26,7 +29,10 @@
       minRR: 2, from: '02:00', to: '11:00' },
     { id: 'emapb', name: 'EMA Trend Pullback', builtin: true, desc: 'Trend continuation from the 20/50 EMA.',
       rules: { emacross: 'req', zone: 'req', rr: 'req', trend200: 'bonus', ema: 'bonus', rsi: 'bonus' },
-      minRR: 2, from: '00:00', to: '23:59' }
+      minRR: 2, from: '00:00', to: '23:59' },
+    { id: 'orb', type: 'orb', name: 'Classic ORB', builtin: true, desc: 'Opening range breakout: trade the first break of the New York open range.',
+      rules: { orbRange: 'req', orbBreak: 'req', orbFresh: 'req', window: 'req', news: 'req', emacross: 'bonus', trend200: 'bonus', rsi: 'bonus' },
+      minRR: 2, from: '09:30', to: '11:30' }
   ];
   const hm = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
 
@@ -39,8 +45,70 @@
     return 'Swept ' + sweep.name;
   }
 
+  const ORB_DEFAULTS = { open: '09:30', minutes: 15, entry: 'close', stop: 'range', targetR: 2 };
+  const clock = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+
+  /* Classic opening range breakout. Only the first break of the day counts. */
+  function evaluateORB(A, S, ctx) {
+    const b = A.bars, n = b.length, last = b[n - 1], o = { ...ORB_DEFAULTS, ...ctx.orb }, open = hm(o.open);
+    const minutes = +o.minutes, targetR = +o.targetR;
+    const rg = ctx.timed ? T.openingRange(b, open, minutes) : null, have = !!rg && rg.high != null, set_ = rg && rg.state === 'done';
+    let brk = null;
+    if (set_) for (const i of rg.after) {
+      const x = b[i], up = o.entry === 'break' ? x.h > rg.high : x.c > rg.high, dn = o.entry === 'break' ? x.l < rg.low : x.c < rg.low;
+      if (up || dn) { brk = { i, dir: up && dn ? (x.c >= x.o ? 1 : -1) : up ? 1 : -1 }; break; }
+    }
+    let plan = null, fresh = false, freshNote = 'Waiting for a breakout';
+    if (brk) {
+      const dir = brk.dir, level = dir === 1 ? rg.high : rg.low;
+      const entry = o.entry === 'break' ? level : b[brk.i].c;
+      const stop = o.stop === 'mid' ? (rg.high + rg.low) / 2 : dir === 1 ? rg.low : rg.high;
+      const risk = (entry - stop) * dir;
+      if (risk > 0) {
+        const target = entry + dir * targetR * risk;
+        plan = { dir, entry, stop, target, risk, rr: targetR, partial: entry + dir * risk, breakeven: entry + dir * risk, market: false };
+        const later = b.slice(brk.i + 1);
+        const stopped = later.some(x => dir === 1 ? x.l <= stop : x.h >= stop), hit = later.some(x => dir === 1 ? x.h >= target : x.l <= target);
+        const run = (last.c - entry) * dir / risk;
+        plan.market = Math.abs(run) <= 0.15;
+        fresh = !stopped && !hit && run <= 0.5;
+        freshNote = stopped ? 'Stop level already traded. Done for this setup' : hit ? 'Target already reached' :
+          run > 0.5 ? `Price has run ${run.toFixed(1)}R past entry. Do not chase` : plan.market ? 'Price is at the entry' : 'Pullback toward the entry is still open';
+      }
+    }
+    const guess = brk ? brk.dir : (A.ema50[n - 1] != null && A.ema20[n - 1] < A.ema50[n - 1] ? -1 : 1);
+    const R = {}, set = (k, status, note) => (R[k] = { status, note });
+    const why = !rg ? 'Needs candle times' : rg.state === 'before' ? `Range starts ${o.open} ET` : rg.state === 'tf' ? `Use a ${minutes}-minute chart or lower` :
+      rg.state === 'hidden' ? `Zoom out until the ${o.open} candle is visible` : rg.state === 'forming' ? `Forming until ${clock(open + minutes)} ET` : `${minutes}-minute range from ${o.open} ET`;
+    set('orbRange', set_ ? 'pass' : rg && (rg.state === 'hidden' || rg.state === 'tf') ? 'fail' : 'wait', why);
+    set('orbBreak', brk ? 'pass' : 'wait', brk ? `Broke ${brk.dir === 1 ? 'above' : 'below'} ${n - 1 - brk.i} candles ago` : 'No break yet');
+    set('orbFresh', fresh ? 'pass' : brk ? 'fail' : 'wait', freshNote);
+    set('window', inWindow(S, ctx.now) ? 'pass' : 'fail', `${S.from}–${S.to} ET`);
+    set('news', ctx.news === 'clear' ? 'pass' : ctx.news === 'blocked' ? 'fail' : 'wait',
+      ctx.news === 'clear' ? 'Confirmed clear' : ctx.news === 'blocked' ? 'News day on your calendar' : 'Tap “News is clear” after checking');
+    const e20 = A.ema20[n - 1], e50 = A.ema50[n - 1], e200 = A.ema200[n - 1], rv = A.rsi[n - 1];
+    set('emacross', e50 == null ? 'na' : (e20 - e50) * guess > 0 ? 'pass' : 'fail', e50 == null ? 'Fewer than 50 candles' : '20 vs 50 EMA');
+    set('trend200', e200 == null ? 'na' : (last.c - e200) * guess > 0 ? 'pass' : 'fail', e200 == null ? 'Fewer than 200 candles visible' : '200 EMA');
+    set('rsi', rv == null ? 'na' : (guess === 1 ? rv < 70 : rv > 30) ? 'pass' : 'fail', rv == null ? '—' : 'RSI ' + Math.round(rv));
+    const rules = Object.keys(S.rules).filter(k => R[k] && S.rules[k] !== 'off').map(k => ({ key: k, ...R[k], name: RULES[k].name, required: S.rules[k] === 'req' }));
+    const req = rules.filter(x => x.required), passed = req.filter(x => x.status === 'pass').length;
+    const bonus = rules.filter(x => !x.required && x.status === 'pass').length;
+    const valid = n >= 30 && !!plan && req.every(x => x.status === 'pass');
+    const failing = req.filter(x => x.status !== 'pass');
+    return {
+      verdict: valid ? (plan.dir === 1 ? 'LONG' : 'SHORT') : 'WAIT', grade: valid ? (bonus >= 2 ? 'A' : bonus === 1 ? 'B' : 'C') : null,
+      dir: brk ? brk.dir : 0, rules, passed, total: req.length, bonus, plan, tag: brk ? 'ORB ' + (brk.dir === 1 ? 'up' : 'down') : null,
+      phase: T.phase(A.main), candles: n,
+      orb: have ? { high: rg.high, low: rg.low, start: rg.start, end: rg.end, brk: brk && brk.i, forming: rg.state === 'forming', minutes } : null,
+      reason: valid ? (plan.market ? 'Breakout confirmed and price is at the entry.' : 'Breakout confirmed. Use a limit at the entry; do not chase.') :
+        !rg || rg.state !== 'done' ? why + '.' : !brk ? 'Range is set. Wait for a break above the high or below the low.' :
+        !fresh ? freshNote + '.' : 'Missing: ' + failing.map(x => x.name).join(', ') + '.'
+    };
+  }
+
   /* ctx: {tf, bias:{dir,source}|null, now, news:'clear'|'blocked'|'unconfirmed', timed:boolean} */
   function evaluate(A, S, ctx) {
+    if (S.type === 'orb') return evaluateORB(A, S, ctx);
     const b = A.bars, n = b.length, last = b[n - 1], a = A.atr[n - 1] || (last.h - last.l) || 1;
     const usesBias = !!S.rules.bias;
     let dir = 0, biasSrc = '';
@@ -132,5 +200,5 @@
         missing.length ? 'Missing: ' + missing.map(x => x.name).join(', ') + '.' : 'No usable entry zone yet.'
     };
   }
-  Object.assign(T, { RULES, PRESETS, evaluate, inWindow });
+  Object.assign(T, { RULES, PRESETS, ORB_DEFAULTS, evaluate, inWindow });
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

@@ -1,31 +1,64 @@
 <!doctype html><meta charset="utf-8">
 <!-- Headless page used by the Android floating button. -->
-<script src="js/engine.js"></script><script src="js/strategy.js"></script><script src="js/vision.js"></script>
-<script src="js/overlay.js"></script><script src="js/store.js"></script>
+<script src="js/engine.js"></script><script src="js/strategy.js"></script><script src="js/vision.js"></script><script src="js/axis.js"></script>
+<script src="js/overlay.js"></script><script src="js/store.js"></script><script src="js/alerts.js"></script>
 <script>
-function scan(dataUrl, tf, newsClear) {
+let last = null;
+function fail(reason) { Android.result(JSON.stringify({ verdict: 'WAIT', reason, shapes: [], events: [] })); }
+/* o: {tf, news, strategy, view, crop, cal:[{y,p},{y,p}]} - everything optional */
+function scan(dataUrl, o) {
   const img = new Image();
   img.onload = () => {
     try {
-      T58.store.load();
-      const d = T58.store.get();
-      if (tf) d.profile.tf = tf;
-      const today = T58.ny(Date.now()).day;
-      if (newsClear) d.newsOk = today;
-      T58.store.save();
+      const S = T58.store; S.load();
+      const d = S.get(), today = T58.ny(Date.now()).day;
+      if (o.tf) d.profile.tf = o.tf;
+      if (o.strategy) d.strategyId = o.strategy;
+      if (o.view) d.view = o.view;
+      if (o.crop) d.crop = o.crop;
+      if (o.news === true) d.newsOk = today;
+      if (o.news === false) d.newsOk = null;
+      S.save();
       const c = document.createElement('canvas');
       c.width = img.width; c.height = img.height;
       const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
-      const r = T58.vision.read(g.getImageData(0, 0, c.width, c.height), d.crop, d.colors);
-      if (r.bars.length < 30 || r.quality < 0.6)
-        return Android.result(JSON.stringify({ verdict: 'WAIT', reason: 'Chart unclear: ' + r.bars.length + ' candles read. Show a candlestick chart and zoom to 60+ candles.', shapes: [] }));
+      const data = g.getImageData(0, 0, c.width, c.height), r = T58.vision.read(data, d.crop, d.colors);
+      if (r.bars.length < 30 || r.quality < 0.6) return fail('Chart unclear: ' + r.bars.length + ' candles read. Show a candlestick chart with 60+ candles, or tap Area and box the chart.');
+      /* prefer the price axis on screen now; taps are the fallback (they go stale if the chart moves) */
+      let scale = T58.axis.read(data, d.crop), manual = false;
+      if (!scale && o.cal && o.cal.length === 2) {
+        const v = o.cal.map(q => ({ v: img.height - q.y, p: q.p })), m = (v[1].p - v[0].p) / (v[1].v - v[0].v);
+        if (m > 0 && Number.isFinite(m)) { scale = { m, b: v[0].p - v[0].v * m, decimals: 2 }; manual = true; }
+      }
+      const P = S.pricer(scale);
       const bars = T58.stamp(r.bars, d.profile.tf, Date.now()), { A, E } = T58.run(bars, {});
       const x = (i) => i < r.xs.length ? r.xs[i] : r.xs[r.xs.length - 1] + (i - r.xs.length + 1) * r.pitch;
-      const shapes = T58.overlay.build(A, E, d, { x, y: (v) => img.height - v, right: img.width * (1 - d.crop.r), unit: img.width / 420 });
+      const shapes = T58.overlay.build(A, E, d, { x, y: (v) => img.height - v, right: img.width * (1 - d.crop.r), unit: Math.min(img.width, img.height) / 420, price: P });
+      const events = d.alerts ? T58.alerts.check(d, { E, inst: d.profile.instrument, price: P, bars }) : [];
+      S.save();
+      if (d.email.on) for (const e of events) T58.alerts.email(d, e.title, e.body).catch(err => Android.note('Email not sent: ' + err.message));
+      let ticket = null;
+      if (E.plan && P) { const p = E.plan, size = S.contracts(p, P.num);
+        ticket = { entry: P(p.entry), sl: P(p.stop), tp: P(p.target), rr: p.rr.toFixed(1), size: size.qty + ' ' + d.profile.instrument, risk: Math.round(size.qty * size.per) }; }
+      last = { E, ticket, inst: d.profile.instrument, tf: d.profile.tf, strategy: S.strategy().name };
+      const t = S.today(Date.now());
       Android.result(JSON.stringify({ verdict: E.verdict, grade: E.grade, tf: d.profile.tf, instrument: d.profile.instrument,
-        passed: E.passed, total: E.total, reason: E.reason, shapes }));
-    } catch (e) { Android.result(JSON.stringify({ verdict: 'WAIT', reason: 'Could not analyze: ' + e.message, shapes: [] })); }
+        strategyId: S.strategy().id, strategy: S.strategy().name, strategies: S.strategies().map(s => s.id),
+        passed: E.passed, total: E.total, reason: E.reason, shapes, ticket, events, view: d.view || 'clean',
+        orb: E.orb && P && !E.plan ? { high: P(E.orb.high), low: P(E.orb.low) } : null,
+        newsClear: d.newsOk === today, stop: t.stop, priced: !!P, manual, lastPrice: P ? P(bars[bars.length - 1].c) : null,
+        interval: d.liveSeconds }));
+    } catch (e) { fail('Could not analyze: ' + e.message); }
   };
+  img.onerror = () => fail('Could not read the screen capture');
   img.src = dataUrl;
+}
+function logTrade() {
+  if (!last || !last.E.plan) return 'No trade plan to save';
+  T58.store.load();
+  const d = T58.store.get(), t = last.ticket;
+  d.journal.push({ at: Date.now(), verdict: last.E.verdict, inst: last.inst, tf: last.tf, strategy: last.strategy, rr: last.E.plan.rr, entry: t && t.entry, stop: t && t.sl, target: t && t.tp });
+  T58.store.save();
+  return T58.store.today(Date.now()).stop || 'Saved to journal';
 }
 </script>

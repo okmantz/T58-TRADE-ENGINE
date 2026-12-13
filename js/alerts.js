@@ -1,0 +1,71 @@
+/* Alerts: your own price levels, new setups, and entry / stop / target on the tracked trade.
+   Shared by the web app and the Android scanner. The caller shows the returned messages. */
+(function (T) {
+  'use strict';
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  function addPrice(d, inst, level, cond, note) {
+    const a = { id: uid(), inst, level: +level, cond, note: note || '', at: Date.now(), active: true, firedAt: null };
+    d.priceAlerts.push(a); return a;
+  }
+
+  /* s: {E, inst, price (pricer), bars, now}. Returns [{title, body}] and updates d in place. */
+  function check(d, s) {
+    const out = [], P = s.price, E = s.E, bars = s.bars;
+    if (!bars.length) return out;
+    const lastBar = bars[bars.length - 1];
+    const push = (title, body) => out.push({ title, body });
+    const now = s.now || Date.now();
+
+    if (E.verdict !== 'WAIT' && E.plan) {
+      const p = E.plan, key = [s.inst, E.verdict, T.ny(now).day, P ? Math.round(P.num(p.stop)) : ''].join('|');
+      if (key !== d.lastSetup) {
+        d.lastSetup = key;
+        push(`${E.verdict} ${s.inst} · grade ${E.grade}`, P ? `Entry ${P(p.entry)} · SL ${P(p.stop)} · TP ${P(p.target)} · 1:${p.rr.toFixed(1)}`
+          : `Setup found (1:${p.rr.toFixed(1)}). Price scale not readable: set prices to get levels.`);
+        if (P && d.autoTrade) d.trade = { inst: s.inst, dir: p.dir, entry: P.num(p.entry), stop: P.num(p.stop), target: P.num(p.target), at: now, stage: p.market ? 'open' : 'pending' };
+      }
+    }
+    if (!P) return out;
+
+    const close = P.num(lastBar.c), high = P.num(lastBar.h), low = P.num(lastBar.l);
+    /* wicks only count if the candle started after the alert was set */
+    const reach = (at) => ({ hi: lastBar.t > at ? high : close, lo: lastBar.t > at ? low : close });
+
+    for (const a of d.priceAlerts) {
+      if (!a.active || a.inst !== s.inst) continue;
+      const r = reach(a.at);
+      if (a.cond === 'above' ? r.hi >= a.level : r.lo <= a.level) {
+        a.active = false; a.firedAt = now;
+        push(`${a.inst} ${a.cond} ${P.fmt(a.level)}`, `Price is ${P.fmt(close)}${a.note ? ' · ' + a.note : ''}`);
+      }
+    }
+
+    const t = d.trade;
+    if (t && t.inst === s.inst && now - t.at < 4 * 3600e3) {
+      const r = reach(t.at), up = t.dir === 1, name = `${t.inst} ${up ? 'LONG' : 'SHORT'}`;
+      const toTarget = up ? r.hi >= t.target : r.lo <= t.target, toStop = up ? r.lo <= t.stop : r.hi >= t.stop;
+      if (t.stage === 'pending') {
+        const touched = up ? r.lo <= t.entry : r.hi >= t.entry;
+        if (touched) { t.stage = 'open'; push(`${name}: entry reached`, `Entry ${P.fmt(t.entry)} · SL ${P.fmt(t.stop)} · TP ${P.fmt(t.target)}`); }
+        else if (toTarget) { d.trade = null; push(`${name}: missed`, 'Price reached the target without filling the entry. Cancel the order.'); }
+      }
+      if (d.trade && t.stage === 'open') {
+        if (toStop) { d.trade = null; push(`${name}: STOP hit`, `Stop ${P.fmt(t.stop)} · price ${P.fmt(close)}`); }
+        else if (toTarget) { d.trade = null; push(`${name}: TARGET hit`, `Target ${P.fmt(t.target)} · price ${P.fmt(close)}`); }
+      }
+    } else if (t && now - t.at >= 4 * 3600e3) d.trade = null;
+    return out;
+  }
+
+  /* Email goes through your own Google Apps Script (see email/Code.gs). */
+  async function email(d, title, body) {
+    const e = d.email;
+    if (!e.url) throw new Error('Add your email script URL first');
+    if (!/^https:\/\/script\.google\.com\//.test(e.url)) throw new Error('The URL must start with https://script.google.com/');
+    const r = await fetch(e.url, { method: 'POST', body: JSON.stringify({ token: e.token, subject: 'T58: ' + title, body }) });
+    const j = await r.json().catch(() => null);
+    if (!j || !j.ok) throw new Error(j && j.error ? j.error : 'The script did not confirm the send');
+  }
+  T.alerts = { addPrice, check, email };
+})(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

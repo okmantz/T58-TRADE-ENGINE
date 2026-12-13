@@ -1,7 +1,11 @@
-const CACHE = 't58-app-v1';
-const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/engine.js', 'js/strategy.js', 'js/vision.js', 'js/overlay.js', 'js/store.js', 'js/app.js', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 't58-app-v2';
+const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/engine.js', 'js/strategy.js', 'js/vision.js', 'js/axis.js', 'js/overlay.js', 'js/store.js', 'js/alerts.js', 'js/app.js', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('t58-app') && n !== CACHE).map(n => caches.delete(n)))).then(() => self.clients.claim())));
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(list => list.length ? list[0].focus() : self.clients.openWindow('./')));
+});
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method === 'POST' && url.pathname.endsWith('/share')) {

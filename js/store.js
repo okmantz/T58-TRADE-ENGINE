@@ -11,16 +11,39 @@
       { type: 'ema', period: 20, color: '#e8c268', on: true },
       { type: 'ema', period: 50, color: '#34d399', on: true },
       { type: 'ema', period: 200, color: '#f472b6', on: true }],
-    news: [], crop: { l: 0.02, t: 0.1, r: 0.14, b: 0.08 }, colors: null, bias: {}, journal: []
+    news: [], crop: { l: 0.02, t: 0.1, r: 0.14, b: 0.08 }, colors: null, bias: {}, journal: [],
+    view: 'clean', orb: { ...T.ORB_DEFAULTS }, limits: { maxTrades: 3, maxLossR: 2 },
+    priceAlerts: [], trade: null, lastSetup: '', autoTrade: true,
+    email: { on: false, url: '', token: '' }, sound: true
   });
   let data;
   function load() { const d = defaults(); try { const s = JSON.parse(localStorage.getItem(KEY) || '{}');
-    data = { ...d, ...s, profile: { ...d.profile, ...s.profile }, on: { ...d.on, ...s.on } }; } catch (e) { data = d; } return data; }
+    data = { ...d, ...s };
+    for (const k of ['profile', 'on', 'orb', 'limits', 'email']) data[k] = { ...d[k], ...s[k] }; } catch (e) { data = d; } return data; }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch (e) { return false; } }
   function reset() { data = defaults(); save(); return data; }
   function replace(obj) { localStorage.setItem(KEY, JSON.stringify(obj)); return load(); }
   const strategies = () => [...T.PRESETS, ...data.custom];
-  const strategy = () => strategies().find(s => s.id === data.strategyId) || T.PRESETS[0];
+  const strategy = () => { const s = strategies().find(s => s.id === data.strategyId) || T.PRESETS[0];
+    /* the ORB window and reward follow the ORB settings */
+    if (s.type !== 'orb') return s;
+    return { ...s, from: data.orb.open, minRR: +data.orb.targetR }; };
+  const TICKS = { ES: 0.25, MES: 0.25, NQ: 0.25, MNQ: 0.25, GC: 0.1, MGC: 0.1 };
+  /* Turns chart pixel values into instrument prices. `scale` = {m, b, decimals}: price = b + m * v. */
+  function pricer(scale) {
+    if (!scale) return null;
+    const tick = TICKS[data.profile.instrument], dec = tick ? 2 : Math.max(2, scale.decimals || 0);
+    const num = (v) => { const p = scale.b + scale.m * v; return tick ? Math.round(p / tick) * tick : +p.toFixed(dec); };
+    const fmt = (v) => num(v).toFixed(dec);
+    return Object.assign(fmt, { num, fmt: (p) => p.toFixed(dec), pixel: scale.m, decimals: dec });
+  }
+  /* trades logged today (New York trading day) and their result in R */
+  function today(now) {
+    const day = T.tradeDay(now), j = data.journal.filter(x => T.tradeDay(x.at) === day);
+    const net = j.reduce((s, x) => s + (x.result === 'win' ? x.rr : x.result === 'loss' ? -1 : 0), 0);
+    const L = data.limits, hit = (L.maxTrades > 0 && j.length >= L.maxTrades) ? 'Daily trade limit reached' : (L.maxLossR > 0 && net <= -L.maxLossR) ? 'Daily loss limit reached' : null;
+    return { count: j.length, net, stop: hit };
+  }
   /* point values per 1.00 of price */
   const INSTRUMENTS = { ES: 50, MES: 5, NQ: 20, MNQ: 2, GC: 100, MGC: 10, Other: 1 };
   function contracts(plan, price) { const p = data.profile; if (!price) return null;
@@ -30,7 +53,7 @@
     for (const n of data.news.filter(n => n.date === d)) {
       if (!n.before) return 'blocked'; if (m < +n.before.slice(0, 2) * 60 + +n.before.slice(3)) return 'blocked'; }
     return confirmed === d ? 'clear' : 'unconfirmed'; }
-  T.store = { load, save, reset, replace, get: () => data, strategies, strategy, INSTRUMENTS, contracts, newsState };
+  T.store = { load, save, reset, replace, get: () => data, strategies, strategy, pricer, today, INSTRUMENTS, contracts, newsState };
 
   /* One analysis path shared by the app and the Android overlay. */
   T.run = function (bars, opts) {
@@ -42,10 +65,10 @@
     else if (tf !== '15' && saved && now - saved.at < 2 * 3600e3 && now >= saved.at - 60e3)
       bias = { dir: saved.dir, source: `M15 scan ${Math.max(0, Math.round((now - saved.at) / 60e3))} min ago` };
     if (tf === '15' && A.main.bias && opts.remember !== false) { d.bias[inst] = { dir: A.main.bias, at: now }; save(); }
-    const E = T.evaluate(A, strategy(), { tf, bias, now, timed: bars[0] && bars[0].t != null, news: opts.demo ? 'clear' : newsState(now, d.newsOk) });
+    const E = T.evaluate(A, strategy(), { tf, bias, now, orb: d.orb, timed: bars[0] && bars[0].t != null, news: opts.demo ? 'clear' : newsState(now, d.newsOk) });
     return { A, E };
   };
   /* Screenshots have no timestamps: the newest candle is treated as "now". */
   T.stamp = function (bars, tf, end) { const ms = +tf * 60e3, last = Math.floor(end / ms) * ms;
     return bars.map((b, i) => ({ ...b, t: last - (bars.length - 1 - i) * ms })); };
-})(window.T58 = window.T58 || {});
+})(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

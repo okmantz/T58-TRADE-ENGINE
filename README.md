@@ -1,6 +1,6 @@
 # T58 Trade Engine
 
-Runs your strategy on any candlestick chart. Analysis only: it never places orders.
+Runs your strategy on any candlestick chart and gives you entry, stop loss and take profit. Analysis only: it never places orders.
 
 ## Publish (GitHub Pages)
 1. Put every file in the **root** of this repo (including `.nojekyll` and `.github/`) and commit to `main`.
@@ -8,29 +8,56 @@ Runs your strategy on any candlestick chart. Analysis only: it never places orde
 3. Open `https://okmantz.github.io/T58-TRADE-ENGINE/`.
 
 ## Use
-1. Pick instrument and timeframe.
-2. Screenshot your **M15** chart and scan it. This saves the bias for 2 hours.
-3. Screenshot **M1 or M5** and scan it. You get LONG / SHORT / WAIT, the checklist and the levels on your chart.
-4. Tap **Set prices** and tap two price levels to get real prices and contract size.
+1. Pick instrument, timeframe and strategy.
+2. For the M15 playbook, scan your **M15** chart first. This saves the bias for 2 hours.
+3. Scan your **entry chart** with the **price labels visible on the right**. You get LONG / SHORT / WAIT, the Entry / SL / TP ticket, position size and the levels on your chart.
+4. Check that "last price" matches your platform. If the price labels cannot be read, tap **Set prices** and tap two known levels.
 
-Best results: candlestick chart, 60–120 candles, crosshair off, few drawings.
+Best results: candlestick chart, 60–120 candles, gridlines on, crosshair off, few drawings.
 
 | Phone | Fastest way in |
 |---|---|
-| Android | Install the site as an app, then Screenshot → Share → T58 |
-| iPhone | Add to Home Screen. Screenshot → Copy → Paste screenshot |
+| Android | The floating overlay below, or install the site and Screenshot → Share → T58 |
+| iPhone | Add to Home Screen. Screenshot → Copy → Paste screenshot (iOS does not allow overlays) |
 | Computer | **Watch screen live** rescans a chart window and alerts you |
 
-## Android floating scanner (draws over your chart)
-1. GitHub → Actions → **Build Android APK** → Run workflow.
-2. Download the `T58-Engine-apk` artifact, unzip it, and install the APK (allow installs from that source).
-3. Open T58 Engine → **Start floating scanner** → allow overlay, notifications and screen capture (**Entire screen**).
-4. Open your chart. Tap the bubble to scan, tap again to clear. Long-press for auto watch (every 20s).
+## Android floating scanner (draws over any app)
+1. GitHub → Actions → **Build Android APK** (runs on push, or press Run workflow).
+2. Download the `T58-Engine-apk` artifact, unzip it, and install the APK.
+3. Open T58 Engine → **Start floating scanner** → allow overlay, notifications and screen capture.
+4. Open your chart in any app. Tap the bubble to scan, tap again to clear. Long-press for auto watch.
 
-The APK has its own settings and journal, separate from the website. Each build is signed with a new debug key, so uninstall the old one before installing a newer one. Some apps block screen capture and will scan as blank.
+| Panel button | Does |
+|---|---|
+| M1 / M5 / M15 | Rescan as that timeframe |
+| Strategy | Switch to the next strategy |
+| News clear? | Confirm there is no red-folder news |
+| All layers / Clean view | Show or hide structure, order blocks, FVGs, sessions |
+| Area | Drag a box around the candles (do this once per chart app) |
+| Prices | Type two price levels if the axis cannot be read |
+| Log trade | Save the plan to the APK's journal |
+
+Drag the panel by its top row. ▼ shrinks it to the prices only.
+
+The APK has its own settings, alerts and journal, separate from the website: set strategy settings and email inside the app. Each build is signed with a new debug key, so uninstall the old one before installing a newer one (this clears the app's data). Some apps block screen capture and will scan as blank. Android may end screen capture when the phone locks; T58 notifies you when it does.
+
+## Alerts
+| Alert | Where it works |
+|---|---|
+| New setup, entry reached, stop hit, target hit, your price levels | Android overlay (auto watch) or desktop live watch, while the chart is on screen |
+| ORB signal, stop, target with the phone locked | TradingView: `tradingview/t58_orb_alerts.pine` (setup steps in the file) |
+| Email | Deploy `email/Code.gs` in your Google account (steps in the file), then paste the URL and token under Alerts → Email |
+
+Screen-based alerts are only as fresh as the last scan (every 10 seconds at fastest) and can miss a fast wick. Keep a real stop order with your broker.
+
+## Strategies
+- **M15 Pro Trend Intraday**, **Session Sweep Reversal**, **EMA Trend Pullback**, plus your own.
+- **Classic ORB**: first break of the opening range (default 09:30–09:45 ET) until 11:30. Entry on a candle close outside, stop on the other side of the range, target 2R. Range length, entry, stop and target are adjustable under Strategies. It waits if price has run more than 0.5R past the entry, or the stop or target has already traded.
 
 ## Limits
-- A screenshot has no timestamps. The newest candle is assumed to be "now", so scan fresh screenshots. Session levels are approximate across market breaks.
+- A screenshot has no timestamps. The newest candle is assumed to be "now", so scan fresh screenshots. Session and opening-range levels are only right if the chart has no gap between the open and the newest candle.
+- Prices are measured from pixels. Confirm levels on your platform before placing an order.
+- Very small axis text (desktop charts around 11px) may not be readable; use Set prices.
 - Only what is visible is analyzed: 200 EMA needs 200+ candles; previous-day levels need 2+ days on screen.
 - Line charts (the default Google Finance view) have no candles and cannot be read.
 - No automatic news feed: add news days in Profile and tap "News is clear".
