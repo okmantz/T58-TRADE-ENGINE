@@ -1,5 +1,6 @@
 /* Turns an analysis into a display list (used by the web canvas and the Android overlay).
-   map: {x(i), y(v), right, left, unit, price (pricer or null)}. view: 'clean' | 'full'. */
+   map: {x(i), y(v), right, left, unit, price (pricer or null)}. x takes any candle index (off-screen ones too);
+   y takes the same units as the candles (prices when the candle memory is used). view: 'clean' | 'full'. */
 (function (T) {
   'use strict';
   const C = { bull: '#4da3ff', bear: '#ff5d73', ob: '#4da3ff', fvg: '#a78bfa', liq: '#a9b1c2', entry: '#ffffff', stop: '#ff5d73', tp: '#34d399', gold: '#e8c268' };
@@ -97,8 +98,15 @@
       line(x1, y(p.partial), right, y(p.partial), C.tp, true, 1);
       /* entry marker: arrow pointing at the exact price */
       out.push({ k: 'arrow', x: x(from), y: y(p.entry), dir: p.dir, size: 11 * unit, color: live ? (p.dir === 1 ? C.tp : C.stop) : C.gold });
-      tag(p.entry, live ? E.verdict + ' ENTRY' : 'WATCH ENTRY', C.entry, 11.5, 5);
+      tag(p.entry, live ? E.verdict + ' ENTRY' : 'WATCH ' + (p.dir === 1 ? 'LONG' : 'SHORT'), live ? (p.dir === 1 ? C.tp : C.stop) : C.entry, 11.5, 5);
       tag(p.stop, 'SL', C.stop, 11.5, 4); if (p.beAt != null) tag(p.beAt, 'STOP→ENTRY', C.gold, 10, 3); tag(p.target, `TP 1:${p.rr.toFixed(1)}`, C.tp, 11.5, 4);
+    }
+    /* call badge in the chart's top-left corner, so the side is never a guess */
+    if (E && map.top != null && map.left != null) {
+      const call = E.verdict !== 'WAIT' ? E.verdict + (E.grade ? ' · ' + E.grade : '') : p ? 'WATCH ' + (p.dir === 1 ? 'LONG' : 'SHORT') : 'WAIT';
+      const col = E.verdict === 'LONG' ? C.tp : E.verdict === 'SHORT' ? C.stop : '#ffc861';
+      out.push({ k: 'text', s: call, x: map.left + 8 * unit, y: map.top + 16 * unit, color: col, size: 13 * unit, align: 'left' });
+      if (E.change && E.change.flip) out.push({ k: 'text', s: 'changed from ' + E.change.from, x: map.left + 8 * unit, y: map.top + 29 * unit, color: '#ffc861', size: 9 * unit, align: 'left' });
     }
     /* keep the pills from covering each other; the most important keeps its exact height */
     const placed = [];
@@ -110,6 +118,25 @@
         ty = hit.y + (t.y >= hit.y ? 1 : -1) * ((hit.h + h) / 2 + unit);
       }
       placed.push({ y: ty, h }); out.push({ k: 'tag', x: right, y: ty, s: t.s, color: t.color, size: t.size });
+    }
+    return map.left == null ? out : clip(out, map.left, right);
+  }
+  /* The analysis covers every remembered candle, most of them off screen after a zoom or scroll.
+     Keep only what falls inside the chart so nothing is drawn over the app's own menus. */
+  function clip(list, left, right) {
+    const out = [], inside = (x) => x >= left - 1 && x <= right + 1;
+    for (const s of list) {
+      if (s.k === 'tag') out.push(s);
+      else if (s.k === 'text' || s.k === 'arrow') { if (inside(s.x)) out.push(s); }
+      else if (s.k === 'rect') { const a = Math.max(left, s.x), b = Math.min(right, s.x + s.w); if (b > a) out.push({ ...s, x: a, w: b - a }); }
+      else if (s.k === 'line') {
+        if (Math.max(s.x1, s.x2) < left || Math.min(s.x1, s.x2) > right) continue;
+        if (s.y1 === s.y2) out.push({ ...s, x1: Math.min(right, Math.max(left, s.x1)), x2: Math.min(right, Math.max(left, s.x2)) });
+        else out.push(s);
+      } else if (s.k === 'path') {
+        const pts = s.pts.filter(q => inside(q[0])).map(q => [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10]);
+        if (pts.length > 1) out.push({ ...s, pts });
+      } else out.push(s);
     }
     return out;
   }
@@ -130,5 +157,5 @@
     }
     ctx.globalAlpha = 1; ctx.setLineDash([]);
   }
-  Object.assign(T, { overlay: { build, draw } });
+  Object.assign(T, { overlay: { build, draw, clip } });
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

@@ -28,9 +28,13 @@
     }
     if (!P) return out;
 
-    const close = P.num(lastBar.c), high = P.num(lastBar.h), low = P.num(lastBar.l);
-    /* wicks only count if the candle started after the alert was set */
-    const reach = (at) => ({ hi: lastBar.t > at ? high : close, lo: lastBar.t > at ? low : close });
+    const close = P.num(lastBar.c);
+    /* Every candle that started after the alert counts (the candle memory keeps the ones that closed
+       between scans), so a touch is not missed when a candle closes between two scans.
+       The candle the alert was set in counts by its close only, so an old wick never fires it. */
+    const after = (at) => bars.filter(b => b.t > at);
+    const reach = (at) => { const a = after(at);
+      return { hi: Math.max(close, ...a.map(b => P.num(b.h))), lo: Math.min(close, ...a.map(b => P.num(b.l))) }; };
 
     for (const a of d.priceAlerts) {
       if (!a.active || a.inst !== s.inst) continue;
@@ -43,19 +47,25 @@
 
     const t = d.trade;
     if (t && t.inst === s.inst && now - t.at < 4 * 3600e3) {
-      const r = reach(t.at), up = t.dir === 1, name = `${t.inst} ${up ? 'LONG' : 'SHORT'}`;
-      const toTarget = up ? r.hi >= t.target : r.lo <= t.target, toStop = up ? r.lo <= t.stop : r.hi >= t.stop;
-      if (t.stage === 'pending') {
-        const touched = up ? r.lo <= t.entry : r.hi >= t.entry;
-        if (touched) { t.stage = 'open'; push(`${name}: entry reached`, `Entry ${P.fmt(t.entry)} · SL ${P.fmt(t.stop)} · TP ${P.fmt(t.target)}`); }
-        else if (toTarget) { d.trade = null; push(`${name}: missed`, 'Price reached the target without filling the entry. Cancel the order.'); }
+      const up = t.dir === 1, name = `${t.inst} ${up ? 'LONG' : 'SHORT'}`;
+      /* walk the candles in order so "entry, then target" is told apart from "target without entry" */
+      const steps = after(Math.max(t.at, t.seen || 0)).map(b => ({ hi: P.num(b.h), lo: P.num(b.l) })).concat([{ hi: close, lo: close }]);
+      for (const r of steps) {
+        if (!d.trade) break;
+        const toTarget = up ? r.hi >= t.target : r.lo <= t.target, toStop = up ? r.lo <= t.stop : r.hi >= t.stop;
+        if (t.stage === 'pending') {
+          const touched = up ? r.lo <= t.entry : r.hi >= t.entry;
+          if (touched) { t.stage = 'open'; t.openedAt = now; push(`${name}: entry reached`, `Entry ${P.fmt(t.entry)} · SL ${P.fmt(t.stop)} · TP ${P.fmt(t.target)}`); continue; }
+          if (toTarget) { d.trade = null; push(`${name}: missed`, 'Price reached the target without filling the entry. Cancel the order.'); break; }
+        } else if (t.stage === 'open') {
+          const halfway = t.beAt != null && !t.moved && (up ? r.hi >= t.beAt : r.lo <= t.beAt);
+          if (toStop) { d.trade = null; push(`${name}: ${t.moved ? 'BREAKEVEN stop' : 'STOP hit'}`, `Stop ${P.fmt(t.stop)} · price ${P.fmt(close)}`); break; }
+          if (toTarget) { d.trade = null; push(`${name}: TARGET hit`, `Target ${P.fmt(t.target)} · price ${P.fmt(close)}`); break; }
+          if (halfway) { t.moved = true; t.stop = t.entry; push(`${name}: halfway, move stop to entry`, `Stop to ${P.fmt(t.entry)} · TP ${P.fmt(t.target)}`); }
+        }
       }
-      if (d.trade && t.stage === 'open') {
-        const halfway = t.beAt != null && !t.moved && (up ? r.hi >= t.beAt : r.lo <= t.beAt);
-        if (halfway && !toStop && !toTarget) { t.moved = true; t.stop = t.entry; t.at = now; push(`${name}: halfway, move stop to entry`, `Stop to ${P.fmt(t.entry)} · TP ${P.fmt(t.target)}`); }
-        else if (toStop) { d.trade = null; push(`${name}: ${t.moved ? 'BREAKEVEN stop' : 'STOP hit'}`, `Stop ${P.fmt(t.stop)} · price ${P.fmt(close)}`); }
-        else if (toTarget) { d.trade = null; push(`${name}: TARGET hit`, `Target ${P.fmt(t.target)} · price ${P.fmt(close)}`); }
-      }
+      /* candles already walked are not walked again on the next scan */
+      if (d.trade) d.trade.seen = lastBar.t - 1;
     } else if (t && now - t.at >= 4 * 3600e3) d.trade = null;
     return out;
   }

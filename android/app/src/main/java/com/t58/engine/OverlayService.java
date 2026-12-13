@@ -78,6 +78,16 @@ public class OverlayService extends Service {
     private JSONArray cal = null;
     private JSONObject lastResult = null;
 
+    /* Follow the chart: while a drawing is up, watch a coarse copy of the screen. When you scroll,
+       zoom or swipe, the drawing is taken down at once (it would no longer sit on the candles) and
+       the chart is read again as soon as it stops moving, so lines and markers land back on it. */
+    private int[] lastGrid = null;
+    private int stableTicks = 0;
+    private boolean moving = false, follow = true;
+    private long quietUntil = 0;
+    private static final int GRID_COLS = 27, GRID_ROWS = 48;
+    private final Runnable motion = this::watchMotion;
+
     private final Runnable autoScan = new Runnable() {
         @Override
         public void run() {
@@ -269,6 +279,7 @@ public class OverlayService extends Service {
     }
 
     private void clear() {
+        stopMotionWatch();
         if (drawing != null) { windows.removeView(drawing); drawing = null; }
         if (panel != null) { windows.removeView(panel); panel = null; }
     }
@@ -354,6 +365,8 @@ public class OverlayService extends Service {
             full.alpha = 0.8f; // Android 12+ lets touches pass through only at or below this opacity
             windows.addView(drawing, full);
             showPanel();
+            follow = r.optBoolean("follow", true);
+            if (follow) startMotionWatch();
         } catch (Exception e) {
             Toast.makeText(this, "Scan failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
@@ -381,6 +394,73 @@ public class OverlayService extends Service {
     }
 
     private void rescan() { clear(); main.postDelayed(this::scan, 120); }
+
+    private void startMotionWatch() {
+        main.removeCallbacks(motion);
+        lastGrid = null; stableTicks = 0; moving = false;
+        quietUntil = System.currentTimeMillis() + 900; // let the new drawing settle into the capture
+        if (display != null && reader != null) display.setSurface(reader.getSurface());
+        main.postDelayed(motion, 450);
+    }
+
+    private void stopMotionWatch() {
+        main.removeCallbacks(motion);
+        lastGrid = null; moving = false; stableTicks = 0;
+        if (!busy && display != null) display.setSurface(null);
+    }
+
+    private void watchMotion() {
+        if (busy || editor != null || (drawing == null && !moving)) return;
+        Image img = null;
+        try { img = reader.acquireLatestImage(); } catch (Exception ignored) { }
+        if (img != null) {
+            int[] g;
+            try { g = grid(img); } finally { img.close(); }
+            if (lastGrid != null && System.currentTimeMillis() > quietUntil) {
+                int changed = 0;
+                for (int i = 0; i < g.length; i++) if (Math.abs(g[i] - lastGrid[i]) > 6) changed++;
+                if (changed > g.length * 0.05) {
+                    // the chart moved under the drawing: take it down now, read again once it stops
+                    moving = true; stableTicks = 0;
+                    if (drawing != null) { windows.removeView(drawing); drawing = null; }
+                } else if (moving && ++stableTicks >= 2) {
+                    moving = false; lastGrid = null;
+                    scan();
+                    return;
+                }
+            }
+            lastGrid = g;
+        }
+        main.postDelayed(motion, 450);
+    }
+
+    /** Average brightness of a coarse grid of screen cells (the status bar is skipped: its clock changes). */
+    private int[] grid(Image img) {
+        Image.Plane pl = img.getPlanes()[0];
+        ByteBuffer b = pl.getBuffer();
+        int rs = pl.getRowStride(), ps = pl.getPixelStride(), top = (int) (height * 0.06), limit = b.limit();
+        int[] g = new int[GRID_COLS * GRID_ROWS];
+        for (int r = 0; r < GRID_ROWS; r++) for (int c = 0; c < GRID_COLS; c++) {
+            int sum = 0, n = 0;
+            for (int ky = 0; ky < 4; ky++) for (int kx = 0; kx < 4; kx++) {
+                int x = (int) ((c + (kx + 0.5) / 4.0) * width / GRID_COLS);
+                int y = top + (int) ((r + (ky + 0.5) / 4.0) * (height - top) / GRID_ROWS);
+                int i = y * rs + x * ps;
+                if (i < 0 || i + 2 >= limit) continue;
+                sum += (b.get(i) & 0xff) * 3 + (b.get(i + 1) & 0xff) * 6 + (b.get(i + 2) & 0xff);
+                n++;
+            }
+            g[r * GRID_COLS + c] = n == 0 ? 0 : sum / (n * 10);
+        }
+        return g;
+    }
+
+    private void js(String call, boolean thenRescan) {
+        engine.evaluateJavascript(call, v -> {
+            Toast.makeText(this, v == null ? "" : v.replace("\"", ""), Toast.LENGTH_SHORT).show();
+            if (thenRescan) rescan();
+        });
+    }
 
     private void showPanel() {
         JSONObject r = lastResult;
@@ -422,6 +502,18 @@ public class OverlayService extends Service {
             if (t != null) panel.addView(label(t.optString("size") + " · risk $" + t.optInt("risk") + " · 1:" + t.optString("rr")
                     + " · last " + r.optString("lastPrice") + (r.optBoolean("manual") ? " (your price taps)" : ""), 12, "#93a3c4"));
             panel.addView(label(r.optString("reason"), 13, "#eef3ff"));
+            if (!r.isNull("change") && !r.optString("change").isEmpty())
+                panel.addView(label("↺ " + r.optString("change"), 13, "#ffc861"));
+            JSONObject mem = r.optJSONObject("memory");
+            if (mem != null) {
+                String note = mem.optString("note");
+                if (!note.isEmpty()) panel.addView(label(note, 12, "#27d3ff"));
+                else if (!"screen".equals(mem.optString("mode")))
+                    panel.addView(label(mem.optInt("onScreen") + " candles on screen · " + mem.optInt("candles") + " remembered, so zoom and scroll keep the same read", 11, "#93a3c4"));
+            }
+            JSONObject tr = r.optJSONObject("tracking");
+            if (tr != null) panel.addView(label("🔔 " + ("open".equals(tr.optString("stage")) ? "In trade: watching stop and target" : "Watching entry " + tr.optString("entry"))
+                    + (auto ? "" : ". Turn on auto watch (long-press the bubble) so price keeps being checked."), 12, "#34d399"));
             if (!r.isNull("stop") && !r.optString("stop").isEmpty()) panel.addView(label(r.optString("stop"), 13, "#ff5d73"));
             if (r.has("priced") && !r.optBoolean("priced"))
                 panel.addView(label("Price labels not readable. Show the price axis, or tap Prices.", 13, "#27d3ff"));
@@ -447,8 +539,16 @@ public class OverlayService extends Service {
         row.addView(chip(full ? "Clean view" : "All layers", () -> { view = full ? "clean" : "full"; rescan(); }));
         row.addView(chip("Area", this::pickArea));
         row.addView(chip("Prices", this::pickPrices));
+        if (t != null) row.addView(chip("🔔 Alert at entry", () -> engine.evaluateJavascript("armEntry()", v -> {
+            Toast.makeText(this, v == null ? "" : v.replace("\"", ""), Toast.LENGTH_SHORT).show();
+            if (!auto && v != null && v.contains("Watching")) toggleAuto(); // price is only checked while T58 can see the chart
+        })));
+        if (r.optJSONObject("tracking") != null) row.addView(chip("Stop alert", () -> js("untrack()", false)));
         if (t != null) row.addView(chip("Log trade", () -> engine.evaluateJavascript("logTrade()",
                 v -> Toast.makeText(this, v.replace("\"", ""), Toast.LENGTH_SHORT).show())));
+        boolean followOn = r.optBoolean("follow", true);
+        row.addView(chip(followOn ? "Follow chart ✓" : "Follow chart", () -> js("setFollow(" + !followOn + ")", true)));
+        row.addView(chip("Fresh read", () -> js("forget()", true)));
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(row);

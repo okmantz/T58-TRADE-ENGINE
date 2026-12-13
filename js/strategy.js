@@ -130,7 +130,8 @@
     if (ctx.bias && ctx.bias.dir) { dir = ctx.bias.dir; biasSrc = ctx.bias.source; }
     else if (!usesBias || ctx.tf === '15') { dir = A.main.bias; biasSrc = ctx.tf === '15' ? 'this M15 chart' : 'this chart'; }
     if (!usesBias && S.rules.emacross && A.ema50[n - 1] != null) { dir = A.ema20[n - 1] > A.ema50[n - 1] ? 1 : -1; biasSrc = '20/50 EMA'; }
-    const guess = dir || A.main.bias || 1;
+    /* never invent a side: with no direction there is no plan */
+    const guess = dir || A.main.bias || 0;
 
     const fresh = (i, k) => i >= n - k;
     const sweep = [...A.liq.sweeps].reverse().find(s => s.dir === guess && fresh(s.i, 40));

@@ -21,6 +21,8 @@
       URL.revokeObjectURL(url);
       scan = { kind: 'image', canvas: c, data: g.getImageData(0, 0, c.width, c.height), end: Date.now(), cal: [], bias: 0, tf: d.profile.tf };
       tab = 'scan'; process(); render(); scrollTo(0, 0);
+      /* a fresh screenshot is a look at the market now: check tracked entries and price alerts too */
+      runAlerts();
     };
     img.onerror = () => toast('That file is not a readable image');
     img.src = url;
@@ -33,12 +35,14 @@
       scan.read = r; scan.error = null;
       scan.axis = T.axis.read(scan.data, d.crop);
       if (r.bars.length < 30 || r.quality < 0.6) { scan.error = `Chart unclear: ${r.bars.length} candles read. Use a candlestick chart with 60+ candles, adjust the chart area, or pick the candle colors.`; scan.result = null; return; }
-      scan.bars = T.stamp(r.bars, tf, scan.end);
+      /* the candle memory keeps zooming and scrolling from changing the analysis (js/history.js) */
+      scan.prep = T.prepare(r.bars, { scale: scaleOf(), tf, now: scan.end });
+      scan.bars = scan.prep.bars;
     }
     /* Old data and the demo never overwrite the saved M15 bias. */
     const now = scan.kind === 'image' ? scan.end : scan.bars[scan.bars.length - 1].t;
     scan.now = now;
-    scan.result = T.run(scan.bars, { scale: scaleOf(), now, tf: scan.tf, demo: scan.demo, biasOverride: scan.bias || (scan.demo ? 1 : 0), remember: scan.kind === 'image' && Math.abs(Date.now() - now) < 15 * 60e3 });
+    scan.result = T.run(scan.bars, { scale: scan.kind === 'image' ? scan.prep.scale : scaleOf(), now, tf: scan.tf, demo: scan.demo, biasOverride: scan.bias || (scan.demo ? 1 : 0), remember: scan.kind === 'image' && Math.abs(Date.now() - now) < 15 * 60e3 });
   }
   /* price = b + m * pixelValue */
   function scaleOf() {
@@ -51,7 +55,7 @@
     }
     return scan.axis;
   }
-  const pricer = () => S.pricer(scaleOf());
+  const pricer = () => S.pricer(scan && scan.kind === 'image' && scan.prep ? scan.prep.scale : scaleOf());
   function demo() {
     let seed = 3539, p = 6800; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const bars = []; const end = Date.UTC(2026, 11, 10, S.strategy().type === 'orb' ? 15 : 14, 15);
@@ -119,9 +123,10 @@
       else new Notification(title, o);
     }
     if (d.email.on) T.alerts.email(d, title, body).catch(e => toast('Email not sent: ' + e.message));
+    if (d.push.on) T.push.send(d, title, body).catch(e => toast('Push not sent: ' + e.message));
   }
   function runAlerts() {
-    if (!d.alerts || !scan || !scan.result) return;
+    if (!d.alerts || !scan || !scan.result || scan.demo || Math.abs(Date.now() - scan.end) > 15 * 60e3) return;
     const events = T.alerts.check(d, { E: scan.result.E, inst: d.profile.instrument, price: pricer(), bars: scan.bars, now: scan.end });
     commit();
     const stop = S.today(Date.now()).stop;
@@ -138,7 +143,10 @@
       const xs = scan.read.xs, H = cv.height;
       if (!r) { g.strokeStyle = '#e8c268'; g.lineWidth = Math.max(3, cv.width / 250); g.strokeRect(cv.width * d.crop.l, H * d.crop.t, cv.width * (1 - d.crop.l - d.crop.r), H * (1 - d.crop.t - d.crop.b)); return; }
       /* level pills sit just left of the price axis so the axis stays readable */
-      map = { x: (i) => i < xs.length ? xs[i] : xs[xs.length - 1] + (i - xs.length + 1) * scan.read.pitch, y: (v) => H - v, right: cv.width * (1 - d.crop.r), unit: cv.width / Math.min(1100, Math.max(440, cv.width / 2.2)), price: pricer() };
+      /* every remembered candle has a screen x (off-screen ones too) and prices map back through the axis */
+      const pr = scan.prep, sc = pr && pr.screen;
+      map = { x: T.history.screenX(xs, scan.read.pitch, pr ? pr.offset : 0), y: pr && pr.mode !== 'screen' && sc ? (p) => H - (p - sc.b) / sc.m : (v) => H - v,
+        top: H * d.crop.t, left: cv.width * d.crop.l, right: cv.width * (1 - d.crop.r), unit: cv.width / Math.min(1100, Math.max(440, cv.width / 2.2)), price: pricer() };
     } else {
       const dpr = Math.min(3, window.devicePixelRatio || 1), cw = $('#wrap').clientWidth || 360, ch = Math.round(Math.min(560, Math.max(340, innerHeight * 0.55)));
       const zoom = $('#wrap').classList.contains('zoom') ? 2.2 : 1, W = cw * zoom;
@@ -266,13 +274,15 @@
       ${d.email.on ? '' : '<button class="wide promo" data-act="go" data-v="alerts">Set up email alerts · 5 minutes</button>'}
       <div class="card"><details><summary>Position size calculator</summary><div class="grid" style="margin-top:10px"><label>Entry<input id="c-entry" type="number" inputmode="decimal" step="any"></label><label>Stop<input id="c-stop" type="number" inputmode="decimal" step="any"></label></div><p id="c-out" class="mute">Uses your account, risk % and ${esc(d.profile.instrument)} point value.</p></details></div>`;
     const r = scan.result, E = r && r.E, P = pricer();
-    let h = `<div class="row between" style="margin-bottom:10px"><button class="sm ghost" data-act="clear">← New scan</button>${live ? '<button class="sm danger" data-act="stop">● Stop live watch</button>' : `<span class="badge">${esc(scan.label || (scan.kind === 'image' ? scan.read.bars.length + ' candles read' : ''))}</span>`}</div>`;
+    let h = `<div class="row between" style="margin-bottom:10px"><button class="sm ghost" data-act="clear">← New scan</button>${live ? '<button class="sm danger" data-act="stop">● Stop live watch</button>' : `<span class="badge">${esc(scan.label || (scan.kind === 'image' ? scan.read.bars.length + ' on screen' + (scan.prep && scan.prep.mode !== 'screen' ? ' · ' + scan.bars.length + ' remembered' : '') : ''))}</span>`}</div>`;
     if (S.today(Date.now()).stop) h += riskBanner();
     if (scan.error) h += `<div class="card"><div class="verdict"><b class="WAIT">WAIT</b></div><p style="margin-top:8px">${esc(scan.error)}</p></div>`;
     else {
       h += `<div class="card head ${E.verdict}-card"><div class="verdict"><b class="${E.verdict}">${E.verdict}</b><span class="badge">${E.grade ? 'Grade ' + E.grade : E.passed + '/' + E.total + ' rules'}</span></div>
         <div class="meter"><i style="width:${E.total ? E.passed / E.total * 100 : 0}%"></i></div>
-        <p>${esc(E.reason)}</p><p class="mute" style="margin-top:6px">${esc(st.name)} · ${esc(E.phase)}${E.tag ? ' · ' + esc(E.tag) : ''}</p></div>`;
+        <p>${esc(E.reason)}</p><p class="mute" style="margin-top:6px">${esc(st.name)} · ${esc(E.phase)}${E.tag ? ' · ' + esc(E.tag) : ''}</p>
+        ${E.change ? `<p class="change"><b>${esc(E.change.from)} → ${esc(E.change.to)}</b> · ${esc(E.change.why)}</p>` : ''}
+        ${scan.prep && scan.prep.note ? `<p class="note">${esc(scan.prep.note)}</p>` : ''}</div>`;
       if (E.plan) h += ticket(E, P);
       else if (E.orb && P) h += `<div class="card"><h2>Opening range</h2><div class="plan two"><div><span>${E.orb.forming ? 'HIGH SO FAR' : 'BUY ABOVE'}</span><b class="LONG">${P(E.orb.high)}</b></div><div><span>${E.orb.forming ? 'LOW SO FAR' : 'SELL BELOW'}</span><b class="SHORT">${P(E.orb.low)}</b></div></div>
         ${E.orb.forming ? '' : `<button class="primary wide" data-act="orb-alerts">Alert me on the breakout</button>`}</div>`;
@@ -330,7 +340,33 @@
       <div class="card"><h2>Price alert</h2><p class="mute">Instrument: ${esc(d.profile.instrument)}</p><div class="grid"><label>Price<input id="a-price" type="number" inputmode="decimal" step="any"></label><label>When price is<select id="a-cond"><option value="above">At or above</option><option value="below">At or below</option></select></label></div>
       <label>Note (optional)<input id="a-note" maxlength="60"></label><button class="primary wide" data-act="add-alert">+ Add alert</button>
       ${d.priceAlerts.length ? [...d.priceAlerts].reverse().map(a => `<div class="row between level"><span class="${a.active ? '' : 'mute'}">${esc(a.inst)} ${a.cond === 'above' ? '▲' : '▼'} <b>${P(a.level)}</b> <small class="mute">${esc(a.note)}${a.active ? '' : ' · triggered'}</small></span><button class="sm ghost danger" data-act="rm-alert" data-v="${a.id}">Remove</button></div>`).join('') : ''}</div>
+      ${pushCard()}
+      ${levelsCard()}
       ${T.guide.emailCard(d, esc)}`;
+  }
+  /* ntfy: free push to the phone, works with T58 closed */
+  function pushCard() {
+    const p = d.push, has = T.push.valid(p.topic);
+    return `<div class="card feature"><h2>Phone push alerts ${p.on && has ? '<span class="badge ok">On</span>' : ''}</h2>
+      <p class="mute">Free, through the ntfy app. Alerts arrive as normal phone notifications, even with T58 closed.</p>
+      <ol class="steps">
+      ${T.guide.step(1, 'Install ntfy', 'Get <em>ntfy</em> from the Play Store or App Store and allow its notifications.')}
+      ${T.guide.step(2, has ? 'Your private channel' : 'Create your private channel', has ? `<b class="mono">${esc(p.topic)}</b><span class="grid" style="margin-top:8px"><a class="btn sm" href="ntfy://ntfy.sh/${esc(p.topic)}">Open in ntfy</a><button class="sm" data-act="copy" data-v="${esc(p.topic)}">Copy name</button></span><span class="mute small">If “Open in ntfy” does nothing: in the ntfy app tap +, paste the name, Subscribe.</span>` :
+        '<button class="primary wide" data-act="push-new">Create channel</button>')}
+      ${T.guide.step(3, 'Turn it on and test', `<label class="switch">Send every alert to my phone<input type="checkbox" data-push="on" ${p.on ? 'checked' : ''} ${has ? '' : 'disabled'}></label><button class="wide" data-act="push-test" ${has ? '' : 'disabled'}>Send test push</button>`)}
+      </ol>
+      <p class="mute">The long random name is what keeps the channel private, so do not share it. Alerts carry only the setup text (instrument, side, prices).${has ? ' <button class="sm ghost" data-act="push-new">New name</button>' : ''}</p></div>`;
+  }
+  /* TradingView watches the levels on its servers, so this works with the phone locked */
+  function levelsCard() {
+    const t = d.trade, P = (x) => Number(x).toLocaleString('en-US', { maximumFractionDigits: 6, useGrouping: false });
+    return `<div class="card"><h2>Entry alerts with your phone locked</h2>
+      <p class="mute">T58 can only check prices while it sees your chart. To be told at your entry even with the screen off, let TradingView watch the levels.</p>
+      <ol class="steps">
+      ${T.guide.step(1, 'Copy the levels script', '<button class="wide" data-act="copy-file" data-v="tradingview/t58_levels_alerts.pine">Copy T58 Levels script</button>')}
+      ${T.guide.step(2, 'Add it and type your levels', `Pine Editor → paste → <em>Add to chart</em>. In its settings type ${t ? `<em>${t.dir === 1 ? 'Long' : 'Short'}</em>, entry <em>${P(t.entry)}</em>, stop <em>${P(t.stop)}</em>, target <em>${P(t.target)}</em>` : 'the direction, entry, stop and target from your ticket'}.`)}
+      ${T.guide.step(3, 'Create the alert', 'Alert clock → Condition <em>T58 Levels</em> → <em>Any alert() function call</em>. Tick <em>Notify in app</em> for a push from the TradingView app.' + (T.push.valid(d.push.topic) ? ` For ntfy too, tick <em>Webhook URL</em> and paste <b class="mono">${esc(T.push.link(d.push.topic))}</b>.` : ''))}
+      </ol><p class="mute">TradingView's free plan limits script alerts; webhooks need a paid plan.</p></div>`;
   }
   function journalView() {
     const j = d.journal, done = j.filter(x => x.result), wins = done.filter(x => x.result === 'win'), losses = done.filter(x => x.result === 'loss');
@@ -357,7 +393,8 @@
       <div class="grid"><label>Date<input type="date" id="n-date"></label><label>Release time (optional)<input type="time" id="n-time"></label></div><button class="wide" data-act="add-news">+ Add news day</button></div>
       <div class="card"><h2>Engine</h2><label>Order block detection<select data-set="obMode"><option value="script" ${d.obMode === 'script' ? 'selected' : ''}>Match my SMC script</option><option value="classic" ${d.obMode === 'classic' ? 'selected' : ''}>Classic: impulse is the middle candle</option></select></label>
       <label>Watch interval (seconds)<input type="number" min="10" data-set="liveSeconds" value="${d.liveSeconds}"></label>
-      <label class="switch">Refine order blocks (last candle only)<input type="checkbox" data-set="refine" ${d.refine ? 'checked' : ''}></label></div>
+      <label class="switch">Refine order blocks (last candle only)<input type="checkbox" data-set="refine" ${d.refine ? 'checked' : ''}></label>
+      <div class="row between" style="margin-top:10px"><span class="mute">Candle memory: ${Object.keys(d.hist || {}).length} chart(s). Keeps zoom and scroll from changing the read.</span><button class="sm" data-act="forget">Clear</button></div></div>
       <div class="card"><h2>Install</h2><p class="mute"><b>Android overlay on any app:</b> GitHub → Actions → Build Android APK → download and install.<br><b>Android web app:</b> browser menu → Install app, then Screenshot → Share → T58.<br><b>iPhone:</b> Safari → Share → Add to Home Screen. iPhone does not allow overlays.</p></div>
       <div class="card"><h2>Your data</h2><p class="mute" style="margin-bottom:10px">Stored only on this device. Screenshots are never uploaded. Backups include your email token.</p><div class="row">${location.protocol === 'file:' ? '' : '<button class="sm" data-act="export">Export backup</button>'}<button class="sm" data-act="import">Import backup</button><button class="sm danger" data-act="reset">Reset all</button></div></div>
       <p class="mute center">Analysis only. It never places orders. Not financial advice.</p>`;
@@ -370,7 +407,7 @@
   }
   /* script text is fetched ahead of the tap so the clipboard write happens inside the tap */
   const files = {};
-  if (location.protocol.startsWith('http')) for (const p of ['tradingview/t58_smc_suite.pine', 'tradingview/t58_orb_alerts.pine'])
+  if (location.protocol.startsWith('http')) for (const p of ['tradingview/t58_smc_suite.pine', 'tradingview/t58_orb_alerts.pine', 'tradingview/t58_levels_alerts.pine'])
     fetch(p).then(r => r.ok ? r.text() : null).then(t => { if (t) files[p] = t; }).catch(() => {});
   function copyText(text, done) {
     const old = () => { const a = document.createElement('textarea'); a.value = text; document.body.appendChild(a); a.select();
@@ -420,7 +457,7 @@
     copy: (v) => { navigator.clipboard ? navigator.clipboard.writeText(v).then(() => toast('Copied ' + v), () => toast(v)) : toast(v); },
     arm: () => { const p = scan.result.E.plan, P = pricer();
       d.trade = { inst: d.profile.instrument, dir: p.dir, entry: P.num(p.entry), stop: P.num(p.stop), target: P.num(p.target), at: Date.now(), stage: p.market ? 'open' : 'pending' };
-      d.alerts = true; commit(); askNotify(true); toast('Tracking entry, stop and target. Keep the watcher running.'); },
+      d.alerts = true; commit(); askNotify(true); toast(d.push.on ? 'Tracking entry, stop and target. Push goes to your phone when T58 sees it.' : 'Tracking entry, stop and target. For alerts with T58 closed, see Alerts.'); },
     share: () => { const t = ticketText(), text = `${t.title}: ${t.body}`; if (navigator.share) navigator.share({ text }).catch(() => {}); else actions.copy(text); },
     mail: () => { const t = ticketText(); toast('Sending…'); T.alerts.email(d, t.title, t.body).then(() => toast('Email sent'), e => toast(e.message)); },
     'orb-alerts': () => { const o = scan.result.E.orb, P = pricer(), inst = d.profile.instrument;
@@ -432,6 +469,10 @@
     'rm-alert': (v) => { d.priceAlerts = d.priceAlerts.filter(a => a.id !== v); commit(); render(); },
     untrack: () => { d.trade = null; commit(); render(); },
     'notify-on': () => askNotify(false),
+    'push-new': () => { if (T.push.valid(d.push.topic) && !confirm('Make a new channel name? You will need to subscribe to the new one in ntfy.')) return;
+      d.push.topic = T.push.newTopic(); commit(); render(); toast('Channel created. Now open it in ntfy.'); },
+    'push-test': () => { const was = d.push.on; d.push.on = true; T.push.send(d, 'test', 'Phone push is working.').then(() => toast('Test sent. It should arrive in ntfy within seconds.'), e => toast('Not sent: ' + e.message)).finally(() => { d.push.on = was; }); },
+    forget: () => { T.history.forget(d); commit(); if (scan && scan.kind === 'image') process(); render(); toast('Remembered candles cleared'); },
     'notify-test': () => notify('T58 test', 'Notifications are working'),
     'mail-test': () => { toast('Sending…'); T.alerts.email(d, 'test', 'Email alerts are working.').then(() => { d.email.on = true; commit(); render(); toast('Sent. Email alerts are now on. Check your inbox.'); }, e => toast('Not confirmed: ' + e.message + '. Check your inbox.')); },
     'copy-script': () => { if (!d.email.token || d.email.token.length < 12) { d.email.token = T.guide.newToken(); commit(); }
@@ -500,6 +541,7 @@
     else if (t.dataset.set) { d[t.dataset.set] = t.dataset.set === 'liveSeconds' ? Math.max(10, +val || 15) : val; commit(); process(); }
     else if (t.dataset.orb) { const k = t.dataset.orb; d.orb[k] = k === 'minutes' || k === 'targetR' ? +val : val || d.orb[k]; commit(); process(); render(); }
     else if (t.dataset.limit) { d.limits[t.dataset.limit] = Math.max(0, +val || 0); commit(); }
+    else if (t.dataset.push) { d.push[t.dataset.push] = val; commit(); render(); }
     else if (t.dataset.email) { d.email[t.dataset.email] = t.type === 'checkbox' ? val : val.trim(); commit(); }
     else if (t.dataset.profile) { const k = t.dataset.profile; d.profile[k] = t.type === 'number' ? Math.max(0, +val || 0) : val; commit(); }
     else if (t.dataset.crop) { d.crop[t.dataset.crop] = +val; commit(); process(); render(); }

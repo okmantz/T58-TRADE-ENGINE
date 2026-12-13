@@ -11,7 +11,8 @@
       ['M15 Pro Trend Intraday Playbook', 'resources/M15-Pro-Trend-Intraday-Playbook.pdf', 'Your intraday model · 5 pages']]],
     ['TradingView scripts', [
       ['SMC Structure Suite', 'tradingview/t58_smc_suite.pine', 'Indicator with BOS / CHoCH and sweep alerts'],
-      ['Classic ORB Alerts', 'tradingview/t58_orb_alerts.pine', 'Opening range breakout with entry, SL, TP']]]];
+      ['Classic ORB Alerts', 'tradingview/t58_orb_alerts.pine', 'Opening range breakout with entry, SL, TP'],
+      ['T58 Trade Levels', 'tradingview/t58_levels_alerts.pine', 'Push at your entry, stop and target, phone locked']]]];
   /* the Android app has no PDF viewer, so it opens the published copy in the browser */
   const link = (path) => (location.protocol === 'file:' ? PAGES : '') + path;
 
@@ -74,5 +75,5 @@ function doPost(e) {
       <p class="mute">TradingView’s free plan allows price alerts only; script alerts need a paid plan.</p>
       <p class="mute" style="margin-top:8px"><b>DTR, free option:</b> after your M30 scan, create a TradingView price alert at each saved midpoint with <em>Send email</em> ticked. When it fires, scan M3.</p></div>`;
   }
-  T.guide = { RESOURCES, resourcesView, emailCard, code, newToken };
+  T.guide = { RESOURCES, resourcesView, emailCard, code, newToken, step };
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

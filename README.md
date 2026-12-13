@@ -36,15 +36,30 @@ Best results: candlestick chart, 60–120 candles, gridlines on, crosshair off, 
 | Area | Drag a box around the candles (do this once per chart app) |
 | Prices | Type two price levels if the axis cannot be read |
 | Log trade | Save the plan to the APK's journal |
+| 🔔 Alert at entry | Arm an alert at the plan's entry and turn on auto watch |
+| Stop alert | Remove that alert |
+| Follow chart | Hide the drawing while the chart moves and redraw it about a second after it stops |
+| Fresh read | Forget the remembered candles for this chart and start again |
 
 Drag the panel by its top row. ▼ shrinks it to the prices only.
 
 The APK has its own settings, alerts and journal, separate from the website: set strategy settings and email inside the app. Each build is signed with a new debug key, so uninstall the old one before installing a newer one (this clears the app's data). Some apps block screen capture and will scan as blank. Android may end screen capture when the phone locks; T58 notifies you when it does.
 
+## Same call when you zoom or scroll (candle memory)
+Earlier versions analysed only the candles on screen, so zooming in or out changed the structure, EMAs, zones and targets, and the call could flip from SHORT to LONG on the same chart. Now each scan is matched to the candles already seen for that instrument and timeframe (in real prices, so a different zoom still matches). The analysis always runs on the full remembered history, and the drawing is mapped back onto whatever part is on screen.
+
+- Zoom in or out, or scroll back: same call, same entry, stop and target.
+- New candles join the memory; closed candles are frozen.
+- A different chart (no match) starts a fresh memory. **Fresh read** does the same by hand.
+- If the call really changes on new candles, the card says "changed from X" and why.
+- Memory needs a readable price scale. Without one the app falls back to on-screen candles and says so.
+
 ## Alerts
 | Alert | Where it works |
 |---|---|
-| New setup, entry reached, stop hit, target hit, your price levels | Android overlay (auto watch) or desktop live watch, while the chart is on screen |
+| New setup, entry reached, stop hit, target hit, your price levels | Android overlay (auto watch) or desktop live watch, while the chart is on screen. Every candle since the last scan is checked, so a touch between scans is still caught |
+| Push notifications to your phone | In the app: **Alerts → Push to your phone** (free ntfy app, no account). Every alert above is also sent as a push |
+| Entry, stop and target with the phone locked | TradingView: `tradingview/t58_levels_alerts.pine` (Alerts → Copy levels script, fill in your levels, then add an alert with "Any alert() function call") |
 | ORB signal, stop, target with the phone locked | TradingView: `tradingview/t58_orb_alerts.pine` (setup steps in the file) |
 | Email | In the app: **Alerts → Email alerts from T58** (5 steps, the script is copied with your token already in it). Phone locked: TradingView steps on the same screen |
 
@@ -66,7 +81,9 @@ The **Library** tab holds the DTR, MS-LSD and M15 PDFs (in `resources/`, public 
 - A screenshot has no timestamps. The newest candle is assumed to be "now", so scan fresh screenshots. Session and opening-range levels are only right if the chart has no gap between the open and the newest candle.
 - Prices are measured from pixels. Confirm levels on your platform before placing an order.
 - Very small axis text (desktop charts around 11px) may not be readable; use Set prices.
-- Only what is visible is analyzed: 200 EMA needs 200+ candles; previous-day levels need 2+ days on screen.
+- History is built from what you have scanned: 200 EMA needs 200+ candles in memory; previous-day levels need 2+ days. Scroll back once to fill the memory faster.
+- The Android drawing does not move frame by frame with your finger. It hides while the chart moves and redraws when it stops.
+- Android stops screen capture when the phone locks. Use the TradingView levels script for alerts while locked.
 - Line charts (the default Google Finance view) have no candles and cannot be read.
 - No automatic news feed: add news days in Profile and tap "News is clear".
 - Volume profile works with CSV import only.
@@ -86,4 +103,4 @@ The lookback numbers, stop buffer (0.15 ATR, minimum stop 0.5 ATR) and target ch
 The structure engine ports your Pine script. The session-named setups (lull and Frank sweeps) are not all detected individually.
 
 ## Tests
-`node tests/engine.test.js`
+`node tests/engine.test.js && node tests/dtr.test.js && node tests/history.test.js && node tests/alerts.test.js`
