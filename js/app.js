@@ -167,7 +167,7 @@
   function dtrCard() {
     const inst = d.profile.instrument, K = T.dtr.context(d.dtr, inst, Date.now()), m = K.macro;
     const head = (n, done, title) => `<div class="dstep ${done ? 'done' : ''}"><i>${done ? '✓' : n}</i><b>${title}</b></div>`;
-    const phases = chips('dtr-h4', Object.entries(T.dtr.PHASES), K.h4 ? K.h4.phase : '');
+    const phases = chips('dtr-h4', [['auto', 'Auto'], ...Object.entries(T.dtr.PHASES)], K.h4 && K.h4.source === 'your call' ? K.h4.phase : 'auto');
     return `<div class="card feature"><h2>DTR · ${esc(inst)}</h2>
       ${chips('inst', Object.keys(S.INSTRUMENTS).map(k => [k, k]), inst)}
       ${head(1, m && K.news, 'Macro and news (your call)')}
@@ -175,15 +175,14 @@
       ${m ? chips('dtr-strength', [['strong', 'Strong bias'], ['weak', 'Weak bias']], m.strength) +
         `<p class="mute">Today's news vs your bias</p>` + chips('dtr-news', [['support', 'Supports'], ['oppose', 'Opposes'], ['none', 'Nothing major']], K.news || '') +
         `<label>Thesis in one sentence<input data-thesis maxlength="140" value="${esc(m.note || '')}" placeholder="Why this direction?"></label>` : '<p class="mute">Gold view: further Fed tightening expected tends to pressure it; further easing tends to support it.</p>'}
-      ${head(2, K.h4 && K.h4.phase !== 'unclear', 'H4 phase')}
-      ${m ? `<button class="wide" data-act="dtr-scan" data-v="240">Scan H4 chart</button><p class="mute">or pick it yourself</p>${phases}` : '<p class="mute">Set the direction first.</p>'}
-      ${head(3, K.m30 && K.m30.areas.length, 'M30 midpoints')}
-      ${m ? `<button class="wide" data-act="dtr-scan" data-v="30">Scan M30 chart</button>
-        ${K.m30 && K.m30.areas.length ? `<p class="mute">Saved: ${K.m30.areas.map((z, i) => `<button class="pill" data-act="dtr-rm-mid" data-v="${i}">${z.mid.toFixed(2)} ✕</button>`).join(' ')}</p>` : ''}
-        <div class="row nowrap"><input id="dtr-mid" type="number" inputmode="decimal" step="any" placeholder="Or type a midpoint price"><button data-act="dtr-add-mid">Add</button></div>` : ''}
-      ${head(4, false, 'M3 entry')}
-      ${m ? '<button class="primary wide" data-act="dtr-scan" data-v="3">Scan M3 chart</button>' : ''}
-      <p class="mute" style="margin-top:10px">Entry style</p>${chips('dtr-entry', [['confirmed', 'Confirmed (beginner)'], ['direct', 'Direct (H4 active)']], d.dtr.entry)}</div>`;
+      ${head(2, false, 'One screenshot: your M3 chart')}
+      ${m ? `<button class="primary wide" data-act="dtr-scan" data-v="3">Scan M3 chart</button>
+        <p class="mute" style="margin-top:8px">One screenshot is enough. Zoom out so it shows about 3 hours or more (60+ candles, 120 is better). The M30 midpoints and the H4 phase are read from that same chart.</p>` : '<p class="mute">Set the direction first.</p>'}
+      <p class="mute" style="margin-top:10px">Entry style</p>${chips('dtr-entry', [['confirmed', 'Confirmed (beginner)'], ['direct', 'Direct (H4 active)']], d.dtr.entry)}
+      ${m ? `<details style="margin-top:12px"><summary>Advanced</summary>
+        <p class="mute">H4 phase: Auto estimates it from the last 4 hours. Pick one if you know better.</p>${phases}
+        ${K.m30 && K.m30.areas.length ? `<p class="mute">Your own midpoints: ${K.m30.areas.map((z, i) => `<button class="pill" data-act="dtr-rm-mid" data-v="${i}">${z.mid.toFixed(2)} ✕</button>`).join(' ')}</p>` : ''}
+        <div class="row nowrap"><input id="dtr-mid" type="number" inputmode="decimal" step="any" placeholder="Add an extra M30 midpoint price"><button data-act="dtr-add-mid">Add</button></div></details>` : ''}</div>`;
   }
   function contextCard() {
     if (isDTR()) return dtrCard();
@@ -317,7 +316,7 @@
       ${pick('entry', 'Entry', [['close', 'Candle close outside'], ['break', 'Touch of the level']])}${pick('stop', 'Stop loss', [['range', 'Other side of range'], ['mid', 'Middle of range']])}${pick('targetR', 'Take profit', [[1, '1R'], [1.5, '1.5R'], [2, '2R'], [3, '3R']])}</div>`;
     return `<h1>Strategies</h1>${S.strategies().map(s => { const on = s.id === d.strategyId; return `<div class="card ${on ? 'active' : ''}"><b>${esc(s.name)}</b><p class="mute">${esc(s.desc || 'Custom strategy')}</p>
       <div class="row" style="margin-top:10px"><button class="sm ${on ? 'primary' : ''}" data-act="use" data-v="${esc(s.id)}">${on ? '✓ Active' : 'Use'}</button>
-      ${s.type ? '' : `<button class="sm" data-act="edit" data-v="${esc(s.id)}">${s.builtin ? 'Duplicate' : 'Edit'}</button>`}${s.builtin ? '' : `<button class="sm danger" data-act="del" data-v="${esc(s.id)}">Delete</button>`}</div>${s.type === 'orb' && on ? orbSettings : ''}${s.type === 'dtr' && on ? '<p class="mute" style="margin-top:10px">Run the four steps on the Scan tab. Full rules are under Resources.</p>' : ''}</div>`; }).join('')}
+      ${s.type ? '' : `<button class="sm" data-act="edit" data-v="${esc(s.id)}">${s.builtin ? 'Duplicate' : 'Edit'}</button>`}${s.builtin ? '' : `<button class="sm danger" data-act="del" data-v="${esc(s.id)}">Delete</button>`}</div>${s.type === 'orb' && on ? orbSettings : ''}${s.type === 'dtr' && on ? '<p class="mute" style="margin-top:10px">Set macro and news, then scan one M3 chart on the Scan tab. Full rules are under Resources.</p>' : ''}</div>`; }).join('')}
       <button class="wide" style="margin-bottom:16px" data-act="new">+ Build a strategy</button>
       <div class="card"><h2>Chart layers</h2><p class="mute" style="margin-bottom:6px">Shown when the chart is set to “All layers”.</p>${Object.entries(names).map(([k, l]) => `<label class="switch">${l}<input type="checkbox" data-on="${k}" ${d.on[k] ? 'checked' : ''}></label>`).join('')}
       <label class="switch">Order blocks: bias-aligned only<input type="checkbox" data-set="obAligned" ${d.obAligned ? 'checked' : ''}></label>
@@ -481,7 +480,7 @@
     'dtr-dir': (v) => { const i = d.profile.instrument; if (+v === 0) delete d.dtr.macro[i]; else d.dtr.macro[i] = { strength: 'strong', note: '', ...d.dtr.macro[i], dir: +v, at: Date.now() }; refresh(); },
     'dtr-strength': (v) => { d.dtr.macro[d.profile.instrument].strength = v; refresh(); },
     'dtr-news': (v) => { d.dtr.news[d.profile.instrument] = { day: T.ny(Date.now()).day, v }; refresh(); },
-    'dtr-h4': (v) => { const i = d.profile.instrument; d.dtr.h4[i] = { phase: v, dir: d.dtr.macro[i].dir, at: Date.now(), source: 'your call' }; refresh(); },
+    'dtr-h4': (v) => { const i = d.profile.instrument; if (v === 'auto') { delete d.dtr.h4[i]; return refresh(); } d.dtr.h4[i] = { phase: v, dir: d.dtr.macro[i].dir, at: Date.now(), source: 'your call' }; refresh(); },
     'dtr-entry': (v) => { d.dtr.entry = v; refresh(); },
     'dtr-add-mid': () => { const v = parseFloat($('#dtr-mid').value), i = d.profile.instrument; if (!Number.isFinite(v)) return toast('Enter a price');
       const K = T.dtr.context(d.dtr, i, Date.now());

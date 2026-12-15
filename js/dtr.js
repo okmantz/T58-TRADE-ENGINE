@@ -1,5 +1,7 @@
 /* DTR Method: Macro (you) -> H4 phase -> M30 body midpoints -> M3 displacement, 0.50, closed candle.
    Source: DTR textbook v3.0 / student handbook v1.0 (see Resources).
+   ONE CHART IS ENOUGH: scan only your M3 chart. The M30 candles, their body midpoints and the phase are built
+   from the M3 candles on screen and in the candle memory (js/history.js), so no H4 or M30 screenshot is needed.
    The handbook leaves "meaningful" candles, area width and stop buffer to judgment; the numbers in
    TUNE are this app's defaults for those, and are the only invented values. */
 (function (T) {
@@ -13,7 +15,9 @@
     legBars: 25,       /* longest leg */
     stopAtr: 0.05,     /* buffer beyond the confirmation candle wick */
     minTargetR: 1,     /* skip objectives closer than this */
-    freshBars: 3       /* a signal older than this many closed candles is stale */
+    freshBars: 3,      /* a signal older than this many closed candles is stale */
+    m30Min: 5,         /* closed M30 candles needed on the one chart before midpoints and the phase are built */
+    phaseHours: 4      /* the phase estimate compares the last 4 hours (one H4 candle's worth of M30 candles) */
   };
   const H4_HOURS = 12, M30_HOURS = 24;
   const PHASES = { active: 'Active delivery', retrace: 'Retracement', resume: 'Potential resumption', unclear: 'Unclear' };
@@ -25,13 +29,13 @@
   /* Meaningful macro-aligned candles that have not been closed through. */
   function m30Candles(bars, dir) {
     const b = mirror(bars, dir), out = [];
-    for (let i = 5; i < b.length; i++) {
+    for (let i = 3; i < b.length; i++) {
       const x = b[i], body = x.c - x.o, range = x.h - x.l;
       if (body <= 0 || !range) continue;
       const prior = b.slice(Math.max(0, i - 20), i), avg = prior.reduce((s, p) => s + Math.abs(p.c - p.o), 0) / prior.length;
       if (body < TUNE.m30Body * avg || body / range < TUNE.m30Solid) continue;
       if (b.slice(i + 1).some(p => p.c < x.o)) continue;
-      out.push({ i, mid: (x.o + x.c) / 2 * dir, half: body * TUNE.areaHalf });
+      out.push({ i, mid: (x.o + x.c) / 2 * dir, half: body * TUNE.areaHalf, t: x.t, i0: x.i0, i1: x.i1 });
     }
     return out.slice(-4);
   }
@@ -45,12 +49,39 @@
     return x.c > b[n - 4].c ? 'active' : 'retrace';
   }
 
+  /* Whole higher-timeframe candles built from the chart's own candles. Candle times are exact multiples of the
+     chart's step (the candle memory stamps them), so M3 -> M30 buckets line up with the platform's M30 candles.
+     Each result keeps i0..i1, the chart candles it covers. Partly shown buckets are dropped. */
+  function stepOf(bars) { const g = []; for (let i = 1; i < bars.length; i++) if (bars[i].t > bars[i - 1].t) g.push(bars[i].t - bars[i - 1].t); g.sort((a, b) => a - b); return g.length ? g[g.length >> 1] : 0; }
+  function higher(bars, minutes) {
+    if (!bars.length || bars[0].t == null) return [];
+    const step = stepOf(bars), ms = minutes * 60e3, per = Math.round(ms / (step || 1));
+    if (!step || per < 2 || Math.abs(per * step - ms) > step * 0.01) return [];
+    const out = []; let key = null, cur = null;
+    bars.forEach((x, i) => {
+      const k = Math.floor(x.t / ms);
+      if (k !== key) { key = k; out.push(cur = { t: k * ms, o: x.o, h: x.h, l: x.l, c: x.c, i0: i, i1: i, n: 1 }); }
+      else { cur.h = Math.max(cur.h, x.h); cur.l = Math.min(cur.l, x.l); cur.c = x.c; cur.i1 = i; cur.n++; }
+    });
+    return out.filter(c => c.n === per).map(({ n, ...c }) => c);
+  }
+
+  /* Stand-in for the H4 phase when only an M3 chart is shown: the same active / retracement / resumption reading,
+     taken from the last 4 hours of M30 candles. Your own pick on the Scan tab always replaces it. */
+  function phaseEstimate(h30, dir) {
+    const n = h30.length;
+    if (n < TUNE.m30Min) return 'unclear';
+    const b = mirror(h30, dir), x = b[n - 1], p = b[n - 2], win = Math.min(Math.round(TUNE.phaseHours * 2), n - 1);
+    if (x.c > x.o && p.c < p.o && x.c >= p.o && x.o <= p.c) return 'resume';
+    return x.c > b[n - 1 - win].c ? 'active' : 'retrace';
+  }
+
   /* Latest strong directional leg, body extreme to body extreme. Returns bar indexes of origin and end. */
   function displacement(bars, dir, atr) {
     const b = mirror(bars, dir), n = b.length;
     for (let e = n - 1; e >= Math.max(1, n - 60); e--) {
       if (b[e].c <= b[e].o) continue;
-      if (e + 1 < n && top(b[e + 1]) > top(b[e])) continue;
+      if (b.slice(e + 1).some(x => top(x) > top(b[e]) + 0.25 * atr[e])) continue;   /* a clearly higher body top later means the leg ran on */
       let best = null, low = bottom(b[e]), lowAt = e, path = Math.abs(b[e].c - b[e].o), strong = path >= atr[e];
       for (let s = e - 1; s >= Math.max(0, e - TUNE.legBars); s--) {
         if (top(b[s]) > top(b[e])) break;
@@ -79,25 +110,12 @@
     };
   }
 
-  /* ctx: {tf, now, dtr: the saved DTR settings, inst, toPrice(barValue), toBar(price), remember} */
+  /* ctx: {tf, now, dtr: the saved DTR settings, inst, toPrice(barValue), toBar(price)} */
   function evaluate(A, S, ctx) {
     const bars = A.bars, n = bars.length, now = ctx.now, tf = String(ctx.tf), d = ctx.dtr;
     const closed = bars.slice(0, -1), last = bars[n - 1];   /* the newest candle is still forming */
-    let K = context(d, ctx.inst, now);
-    const dir = K.dir, priced = !!ctx.toPrice;
-    let saved = null;
-
-    /* the H4 and M30 scans record what later M3 scans use */
-    if (dir && ctx.remember && n >= 30) {
-      if (tf === '240') { d.h4[ctx.inst] = { phase: h4Phase(closed, dir), dir, at: now, source: 'H4 scan' }; saved = 'h4'; }
-      if (tf === '30' && priced) {
-        const found = m30Candles(closed, dir);
-        const s = T.structure(closed), swings = s.swings.filter(w => w.high === (dir === 1)).slice(-6).map(w => ctx.toPrice(w.price));
-        d.m30[ctx.inst] = { dir, at: now, swings, areas: found.map(z => ({ mid: ctx.toPrice(z.mid), half: Math.abs(ctx.toPrice(z.mid + z.half) - ctx.toPrice(z.mid)) })) };
-        saved = 'm30';
-      }
-      K = context(d, ctx.inst, now);
-    }
+    const K = context(d, ctx.inst, now);
+    const dir = K.dir, priced = !!ctx.toPrice, exec = tf === '3';
 
     const R = {}, set = (k, status, note) => (R[k] = { status, note });
     const word = dir === 1 ? 'Bullish' : 'Bearish';
@@ -105,11 +123,19 @@
     const opposed = K.news === 'oppose', weak = K.macro && K.macro.strength === 'weak';
     set('dtrNews', !K.news ? 'wait' : opposed && weak ? 'fail' : 'pass', !K.news ? "Mark today's news: supports, opposes or nothing" :
       opposed ? (weak ? 'Weak bias with opposing news: reassess before trading' : 'Opposing news: expect a retracement') : K.news === 'support' ? 'Supports the bias' : 'No major catalyst');
-    const phase = K.h4 ? K.h4.phase : null;
-    set('dtrH4', phase && phase !== 'unclear' ? 'pass' : 'wait', phase ? `${PHASES[phase]} (${K.h4.source}, ${age(K.h4.at, now)})` : 'Scan your H4 chart or pick the phase');
 
-    const areas = K.m30 && priced ? K.m30.areas.map(z => ({ mid: ctx.toBar(z.mid), half: Math.abs(ctx.toBar(z.mid + z.half) - ctx.toBar(z.mid)) })) : [];
-    const exec = tf === '3';
+    /* everything below comes from the ONE M3 chart: M30 candles, their body midpoints and the phase */
+    const h30 = dir && exec ? higher(closed, 30) : [];
+    const built = dir && h30.length >= TUNE.m30Min ? m30Candles(h30, dir).map(z => ({ mid: z.mid, half: z.half, at: h30[z.i].i1, auto: true })) : [];
+    /* midpoints you typed in by hand still count, unless the chart already has that area */
+    const typed = K.m30 && priced ? K.m30.areas.map(z => ({ mid: ctx.toBar(z.mid), half: Math.abs(ctx.toBar(z.mid + z.half) - ctx.toBar(z.mid)) })) : [];
+    const areas = built.concat(typed.filter(z => !built.some(a => Math.abs(a.mid - z.mid) <= a.half)));
+
+    const picked = K.h4 ? K.h4.phase : null, est = dir && exec ? phaseEstimate(h30, dir) : 'unclear';
+    const phase = picked || (est !== 'unclear' ? est : null);
+    set('dtrH4', phase && phase !== 'unclear' ? 'pass' : 'wait', phase ? `${PHASES[phase]} (${picked ? K.h4.source + ', ' + age(K.h4.at, now) : 'estimated from this chart'})` :
+      exec ? 'Show about 3 hours of candles, or pick the phase yourself' : 'Scan your M3 chart or pick the phase');
+
     let leg = null, plan = null, signal = null, room = [];
     const a = closed.length ? A.atr[closed.length - 1] : 0;
     if (dir && exec && n >= 30) leg = displacement(closed, dir, A.atr);
@@ -119,8 +145,9 @@
       const span = bars.slice(leg ? leg.s : Math.max(0, n - 20)), hi = Math.max(...span.map(x => x.h)), lo = Math.min(...span.map(x => x.l));
       reached = areas.find(z => lo <= z.mid + z.half && hi >= z.mid - z.half) || null;
     }
-    set('dtrM30', reached ? 'pass' : 'wait', !priced ? 'Price labels needed to compare charts (tap Set prices)' : !K.m30 ? 'Scan your M30 chart' :
-      !areas.length ? 'No meaningful M30 candle found. Wait' : reached ? 'Price reached an M30 midpoint area' : 'Price has not reached a saved M30 area');
+    set('dtrM30', reached ? 'pass' : 'wait', !exec ? 'Scan your M3 chart' : !areas.length ?
+      (h30.length < TUNE.m30Min ? `Only ${h30.length} whole M30 candles on this chart: zoom out to show about 3 hours` : 'No meaningful macro-aligned M30 candle on this chart. Wait') :
+      reached ? `Price reached an M30 midpoint area (${areas.length} found on this chart)` : `Price has not reached any of the ${areas.length} M30 midpoint area(s)`);
 
     let dispNote = exec ? 'No meaningful displacement yet' : 'Scan your M3 chart';
     let retNote = 'Waiting for displacement', closeNote = 'Waiting for the 0.50 retracement', invalid = false, touch = -1, direct = false;
@@ -145,7 +172,9 @@
       const b = mirror(bars, dir), x = b[signal], entry = x.c, stop = x.l - TUNE.stopAtr * a, risk = entry - stop;
       if (risk > 0) {
         const past = T.structure(b.slice(0, signal + 1)).swings.filter(w => w.high).map(w => w.price);
-        const liq = past.concat(leg.end * dir, K.m30 && priced ? K.m30.swings.map(p => ctx.toBar(p) * dir) : []);
+        /* the M30 swings of this same chart are further targets */
+        const m30s = h30.length >= TUNE.m30Min ? T.structure(h30).swings.filter(w => w.high === (dir === 1)).slice(-6).map(w => w.price * dir) : [];
+        const liq = past.concat(leg.end * dir, m30s);
         room = [...new Set(liq)].filter(t => t - entry >= TUNE.minTargetR * risk).sort((p, q) => p - q);
         const after = b.slice(signal + 1);
         const stopped = after.some(y => y.l <= stop), run = (b[b.length - 1].c - entry) / risk;
@@ -188,18 +217,16 @@
     let reason;
     if (n < 30) reason = `Only ${n} candles read. Zoom out to show at least 30.`;
     else if (!dir) reason = 'Set your macro direction (Before you scan), then scan again.';
-    else if (saved === 'h4') reason = `H4 saved: ${PHASES[K.h4.phase]}. Now scan your M30 chart.`;
-    else if (saved === 'm30') reason = K.m30.areas.length ? `${K.m30.areas.length} M30 midpoint area(s) saved. Now scan your M3 chart.` : 'No meaningful macro-aligned M30 candle on this chart. Wait.';
-    else if (tf === '30' && !priced) reason = 'Price labels not readable, so M30 levels cannot be saved. Tap Set prices.';
-    else if (!exec) reason = 'DTR enters on M3. Choose timeframe M3 and scan that chart.';
+    else if (!exec) reason = 'DTR needs only one chart: your M3. Set the timeframe to M3 and scan it.';
     else if (valid) reason = `All required steps pass. Enter on the next candle, stop beyond the ${direct ? 'touch' : 'confirmation'} candle, move stop to entry halfway.`;
+    else if (!areas.length && h30.length < TUNE.m30Min) reason = 'Zoom out so the M3 chart shows about 3 hours (60+ candles, 120 is better). The M30 midpoints are built from this one chart.';
     else reason = firstOpen ? `${firstOpen.name}: ${firstOpen.note}.` : 'Wait.';
     return {
       verdict: valid ? (dir === 1 ? 'LONG' : 'SHORT') : 'WAIT', grade: valid ? (bonus >= 2 ? 'A' : bonus === 1 ? 'B' : 'C') : null,
-      dir, rules, passed, total: req.length, bonus, plan: valid ? plan : null, reason, phase: phase ? 'H4 ' + PHASES[phase] : 'H4 not assessed',
+      dir, rules, passed, total: req.length, bonus, plan: valid ? plan : null, reason, phase: phase ? 'H4 ' + PHASES[phase] + (picked ? '' : ' (est.)') : 'H4 not assessed',
       tag: dir ? word + ' macro' : null, candles: n,
-      dtr: { leg: leg && !invalid ? leg : null, areas, price: last.c }
+      dtr: { leg: leg && !invalid ? leg : null, areas, price: last.c, phase: phase || null, phaseSource: picked ? 'you' : phase ? 'chart' : null, m30: h30.length }
     };
   }
-  T.dtr = { TUNE, PHASES, m30Candles, h4Phase, displacement, context, evaluate };
+  T.dtr = { TUNE, PHASES, m30Candles, h4Phase, higher, phaseEstimate, displacement, context, evaluate };
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

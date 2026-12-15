@@ -129,7 +129,38 @@
     if (out.length < 5) return { bars: [], xs: [], quality: 0 };
     const gaps = out.slice(1).map((b, i) => b.x - out[i].x), pitch = median(gaps) || bw + 1;
     const regular = gaps.filter(d => Math.abs(d - pitch) <= Math.max(2, pitch * 0.3)).length / gaps.length;
-    return { bars: out.map(({ x, ...r }) => ({ ...r })), xs: out.map(b => b.x), pitch, quality: regular };
+
+    /* A doji (open = close) is only a thin wick plus a 1px tick, so the sliver filter above drops it, and every
+       candle before it would then shift by one place. Charts space candles evenly, so any missing slot is found
+       by position: read the wick and tick if they are there, otherwise hold the previous close as a flat candle. */
+    const half = Math.max(1, Math.floor(bw / 2) - 1);
+    const doji = (xc) => {
+      const cx = Math.round(xc - x0), reach = Math.max(1, Math.round(pitch * 0.2)), lo = Math.max(0, cx - reach), hi = Math.min(w - 1, cx + reach);
+      let wick = null;
+      for (let x = lo; x <= hi; x++) for (const q of cols[x]) if (q.z - q.a >= 2 && (!wick || q.z - q.a > wick.z - wick.a)) wick = { x, a: q.a, z: q.z, cls: q.cls };
+      if (!wick || (hasVol && Math.abs(wick.z - bl) <= 2)) return null;
+      const l = wick.x - half, r = wick.x + half; let tick = -1;
+      if (bw > 3 && l >= 0 && r < w) for (let y = wick.a; y <= wick.z; y++) if (m[y * w + l] && m[y * w + r]) { tick = y; break; }
+      const hi_ = H - (wick.a + y0), lo_ = H - (wick.z + y0 + 1), mid = tick >= 0 ? H - (tick + y0 + 0.5) : null;
+      return { x: x0 + wick.x + 0.5, o: mid, c: mid, h: hi_, l: lo_, v: 0, tick: tick >= 0, doji: true };
+    };
+    const seq = [];
+    for (let i = 0; i < out.length; i++) {
+      if (i) {
+        const dx = out[i].x - out[i - 1].x, k = Math.round(dx / pitch);
+        if (k >= 2 && k <= 4 && Math.abs(dx - k * pitch) < pitch * 0.35) for (let j = 1; j < k; j++) {
+          const xc = out[i - 1].x + j * dx / k, p = seq[seq.length - 1], d = doji(xc);
+          if (d) { if (d.o == null) d.o = d.c = Math.min(d.h, Math.max(d.l, p.c)); seq.push(d); }
+          else seq.push({ x: xc, o: p.c, c: p.c, h: p.c, l: p.c, v: 0, ghost: true });
+        }
+      }
+      seq.push(out[i]);
+    }
+    /* the newest candle is the one that matters most: look for a doji just past each end */
+    const first = seq[0].x, last = seq[seq.length - 1].x;
+    for (let xc = last + pitch; xc + bw / 2 < x1; xc += pitch) { const d = doji(xc); if (!d) break; if (d.o == null) d.o = d.c = d.l + (d.h - d.l) / 2; seq.push(d); }
+    for (let xc = first - pitch; xc - bw / 2 > x0; xc -= pitch) { const d = doji(xc); if (!d) break; if (d.o == null) d.o = d.c = d.l + (d.h - d.l) / 2; seq.unshift(d); }
+    return { bars: seq.map(({ x, tick, ghost, doji, ...r }) => ({ ...r })), xs: seq.map(b => b.x), pitch, quality: regular, filled: seq.filter(b => b.ghost).length, kinds: seq.map(b => b.ghost ? 2 : b.doji ? 1 : 0) };
   }
   T.vision = { read, classify };
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

@@ -126,6 +126,37 @@
     return labels.map((l, i) => found[i] == null ? null : { ...l, v: found[i] }).filter(Boolean);
   }
 
+  /* label text -> [{v: pixel height from bottom, p: price, h: text height}] for one ink threshold */
+  function readLabels(mask, ink, w, h, K, y0, H) {
+    const all = blobs(mask, w, h).filter(b => b.h <= 90 && b.w <= 80);
+    const tall = all.filter(b => b.h >= 9 && b.w <= b.h * 1.05).sort((a, b) => a.x0 - b.x0);
+    const lines = [];
+    for (const b of tall) {
+      const cy = (b.y0 + b.y1) / 2;
+      const l = lines.find(l => Math.abs(l.cy - cy) < l.h * 0.3 && b.x0 - l.x1 < l.h * 0.9 && b.x0 >= l.x1 - 2 && Math.abs(l.h - b.h) < l.h * 0.25);
+      if (l) { l.parts.push(b); l.x1 = b.x1; } else lines.push({ cy, h: b.h, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, parts: [b] });
+    }
+    const labels = [];
+    for (const l of lines) {
+      if (l.parts.length < 2) continue;
+      /* if ink of similar size touches either end, only part of the label was picked up: skip it */
+      const cut = all.some(b => !l.parts.includes(b) && b.h > l.h * 0.55 && b.y0 < l.y1 && b.y1 > l.y0 &&
+        ((b.x0 >= l.x1 - 1 && b.x0 - l.x1 < l.h * 0.7) || (b.x1 <= l.x0 + 1 && l.x0 - b.x1 < l.h * 0.5)));
+      if (cut) continue;
+      /* punctuation: small blobs sitting on the baseline, inside the run */
+      const marks = all.filter(b => b.h < l.h * 0.45 && b.w < l.h * 0.6 && b.h >= 1 && b.x0 > l.x0 && b.x1 < l.x1 && b.y0 > l.y0 + l.h * 0.55 && b.y0 < l.y1 + 2);
+      const bottoms = l.parts.map(b => b.y1).sort((a, b) => a - b); l.base = bottoms[bottoms.length >> 1];
+      let s = '', err = 0, n = 0;
+      for (const b of l.parts.concat(marks).sort((a, b) => a.x0 - b.x0)) {
+        if (marks.includes(b)) { s += b.y1 > l.base + Math.max(1, l.h * 0.07) ? ',' : '.'; continue; }
+        const r = digit(grid(ink, w, b.x0, b.y0, b.x1, b.y1), b.w / b.h); s += r.d; err = Math.max(err, r.err); n++;
+      }
+      const v = err < 0.085 && n >= 2 ? parse(s) : null;
+      if (v) labels.push({ v: H - (y0 + (l.y0 + l.y1) / 2 / K), p: v.v, h: l.h / K, decimals: v.decimals, s });
+    }
+    return labels;
+  }
+
   /* img: {data,width,height}. Looks at the strip to the right of the candles. */
   function read(img, crop) {
     if (typeof document === 'undefined') return null;
@@ -154,36 +185,17 @@
     const strong = []; for (let i = 0; i < w * h; i += 3) { const d = dark ? lum[i] - bg : bg - lum[i]; if (d > 40) strong.push(d); }
     if (strong.length < 20) return null;
     strong.sort((a, b) => a - b); const full = strong[Math.floor(strong.length * 0.85)];
-    for (let i = 0; i < w * h; i++) { const d = dark ? lum[i] - bg : bg - lum[i]; const v = Math.max(0, Math.min(1, d / full)); ink[i] = v; mask[i] = v > 0.42 ? 1 : 0; }
-
-    const all = blobs(mask, w, h).filter(b => b.h <= 90 && b.w <= 80);
-    const tall = all.filter(b => b.h >= 9 && b.w <= b.h * 1.05).sort((a, b) => a.x0 - b.x0);
-    const lines = [];
-    for (const b of tall) {
-      const cy = (b.y0 + b.y1) / 2;
-      const l = lines.find(l => Math.abs(l.cy - cy) < l.h * 0.3 && b.x0 - l.x1 < l.h * 0.9 && b.x0 >= l.x1 - 2 && Math.abs(l.h - b.h) < l.h * 0.25);
-      if (l) { l.parts.push(b); l.x1 = b.x1; } else lines.push({ cy, h: b.h, x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, parts: [b] });
+    for (let i = 0; i < w * h; i++) { const d = dark ? lum[i] - bg : bg - lum[i]; ink[i] = Math.max(0, Math.min(1, d / full)); }
+    /* Digits that touch at one ink threshold usually separate at a stricter one, so try a few and keep the best fit. */
+    let best = null;
+    for (const thr of [0.42, 0.56, 0.7]) {
+      for (let i = 0; i < w * h; i++) mask[i] = ink[i] > thr ? 1 : 0;
+      const labels = readLabels(mask, ink, w, h, K, y0, H), rough = fit(labels);
+      if (rough && (!best || rough.n > best.rough.n)) best = { labels, rough };
+      if (best && best.rough.n >= 5) break;
     }
-    const labels = [];
-    for (const l of lines) {
-      if (l.parts.length < 2) continue;
-      /* if ink of similar size touches either end, only part of the label was picked up: skip it */
-      const cut = all.some(b => !l.parts.includes(b) && b.h > l.h * 0.55 && b.y0 < l.y1 && b.y1 > l.y0 &&
-        ((b.x0 >= l.x1 - 1 && b.x0 - l.x1 < l.h * 0.7) || (b.x1 <= l.x0 + 1 && l.x0 - b.x1 < l.h * 0.5)));
-      if (cut) continue;
-      /* punctuation: small blobs sitting on the baseline, inside the run */
-      const marks = all.filter(b => b.h < l.h * 0.45 && b.w < l.h * 0.6 && b.h >= 1 && b.x0 > l.x0 && b.x1 < l.x1 && b.y0 > l.y0 + l.h * 0.55 && b.y0 < l.y1 + 2);
-      const bottoms = l.parts.map(b => b.y1).sort((a, b) => a - b); l.base = bottoms[bottoms.length >> 1];
-      let s = '', err = 0, n = 0;
-      for (const b of l.parts.concat(marks).sort((a, b) => a.x0 - b.x0)) {
-        if (marks.includes(b)) { s += b.y1 > l.base + Math.max(1, l.h * 0.07) ? ',' : '.'; continue; }
-        const r = digit(grid(ink, w, b.x0, b.y0, b.x1, b.y1), b.w / b.h); s += r.d; err = Math.max(err, r.err); n++;
-      }
-      const v = err < 0.085 && n >= 2 ? parse(s) : null;
-      if (v) labels.push({ v: H - (y0 + (l.y0 + l.y1) / 2 / K), p: v.v, h: l.h / K, decimals: v.decimals, s });
-    }
-    const rough = fit(labels);
-    if (!rough) return null;
+    if (!best) return null;
+    const { labels, rough } = best;
     const f = fit(snap(img, labels));
     return f ? { ...f, labels } : { ...rough, labels };
   }
