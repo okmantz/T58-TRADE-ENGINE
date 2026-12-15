@@ -363,7 +363,9 @@ public class OverlayService extends Service {
             drawing = new DrawView(this, r.getJSONArray("shapes"));
             WindowManager.LayoutParams full = fullScreen(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
             full.alpha = 0.8f; // Android 12+ lets touches pass through only at or below this opacity
+            drawing.setAlpha(0f);
             windows.addView(drawing, full);
+            drawing.animate().alpha(1f).setDuration(180).start();
             showPanel();
             follow = r.optBoolean("follow", true);
             if (follow) startMotionWatch();
@@ -821,20 +823,25 @@ public class OverlayService extends Service {
                     // dark outline keeps labels readable over candles
                     int ink = paint.getColor();
                     paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(f(s, "size") * 0.28f);
+                    paint.setStrokeWidth(f(s, "size") * 0.24f);
                     paint.setStrokeJoin(Paint.Join.ROUND);
                     paint.setColor(Color.argb(220, 8, 10, 16));
                     canvas.drawText(s.optString("s"), f(s, "x"), f(s, "y"), paint);
                     paint.setStyle(Paint.Style.FILL);
                     paint.setColor(ink);
                     canvas.drawText(s.optString("s"), f(s, "x"), f(s, "y"), paint);
+                } else if (kind.equals("panel")) {
+                    // small rounded card (the call and the indicator readout, top-left of the chart)
+                    paint.setAlpha((int) (255 * s.optDouble("alpha", 0.7)));
+                    float r = f(s, "r");
+                    canvas.drawRoundRect(new RectF(f(s, "x"), f(s, "y"), f(s, "x") + f(s, "w"), f(s, "y") + f(s, "h")), r, r, paint);
                 } else if (kind.equals("tag")) {
                     float size = f(s, "size"), x = f(s, "x"), y = f(s, "y");
                     paint.setTextSize(size);
                     paint.setTypeface(Typeface.DEFAULT_BOLD);
                     paint.setTextAlign(Paint.Align.CENTER);
-                    float w = paint.measureText(s.optString("s")) + size, h = size * 1.55f;
-                    canvas.drawRoundRect(new RectF(x - w, y - h / 2, x, y + h / 2), size * 0.35f, size * 0.35f, paint);
+                    float w = paint.measureText(s.optString("s")) + size * 1.1f, h = size * 1.55f;
+                    canvas.drawRoundRect(new RectF(x - w, y - h / 2, x, y + h / 2), h / 2, h / 2, paint);
                     paint.setColor(Color.parseColor("#0a0c12"));
                     canvas.drawText(s.optString("s"), x - w / 2, y - (paint.ascent() + paint.descent()) / 2, paint);
                 } else if (kind.equals("arrow")) {
@@ -850,6 +857,8 @@ public class OverlayService extends Service {
                     float w = f(s, "w");
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(w);
+                    paint.setStrokeJoin(Paint.Join.ROUND);
+                    paint.setStrokeCap(s.optBoolean("dash") ? Paint.Cap.BUTT : Paint.Cap.ROUND);
                     Path path = new Path();
                     if (kind.equals("line")) {
                         if (s.optBoolean("dash")) paint.setPathEffect(new DashPathEffect(new float[]{w * 4, w * 3}, 0));
