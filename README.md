@@ -84,7 +84,7 @@ Screen-based alerts are only as fresh as the last scan (every 10 seconds at fast
 - **Classic ORB**: first break of the opening range (default 09:30–09:45 ET) until 11:30. Entry on a candle close outside, stop on the other side of the range, target 2R. Range length, entry, stop and target are adjustable under Strategies. It waits if price has run more than 0.5R past the entry, or the stop or target has already traded.
 
 ## DTR Method
-Pick **DTR Method** under Strategies, then follow the four steps on the Scan tab: macro direction and news (your call), H4 phase, M30 midpoints, M3 entry. M30 levels need a readable price scale. DTR alerts work only while T58 is watching the chart; there is no DTR TradingView script.
+Pick **DTR Method** under Strategies. Set the macro direction and news (your call), then take **one M3 screenshot** showing about 3 hours or more (60+ candles; 120 is better). T58 builds the M30 body-midpoint areas from that chart's own candles, estimates the H4 phase from the last 4 hours, finds the M3 displacement and waits for the 0.50 retrace with a closed confirmation candle. You can override the H4 phase or add extra midpoints under Advanced. The H4 phase is an estimate because an M3 chart cannot contain real H4 candles. M30 levels need a readable price scale. DTR alerts work only while T58 is watching the chart; there is no DTR TradingView script.
 
 The handbook leaves some things to judgment. The app fills them with defaults you can change in `T.dtr.TUNE` (`js/dtr.js`): what counts as a meaningful M30 candle, midpoint area width, minimum displacement, stop buffer, minimum target (1R) and setup freshness.
 
