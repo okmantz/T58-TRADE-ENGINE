@@ -91,6 +91,40 @@
     }
     return zones; }
 
+  /* "Supply / demand zones are only valid once" (MS-LSD). A zone is used up when price has already
+     tapped it, left by at least one ATR, and is now coming back for a second visit. */
+  function markUsed(b, zones, a) {
+    for (const z of zones) {
+      z.used = false;
+      if (z.tapped === null) continue;
+      let left = false;
+      for (let k = z.tapped; k < b.length; k++) {
+        const away = z.dir === 1 ? b[k].c > z.top + a[k] : b[k].c < z.bot - a[k];
+        if (away) left = true;
+        else if (left && (z.dir === 1 ? b[k].l <= z.top : b[k].h >= z.bot)) { z.used = true; break; }
+      }
+      /* it has already delivered its reaction if price left and has not come back yet after an earlier visit */
+      z.left = left;
+    }
+    return zones;
+  }
+
+  /* Equal highs / equal lows: two swings within a tenth of an ATR that price has not traded through.
+     Both DTR and MS-LSD list these as liquidity. */
+  function equalLevels(b, swings, a) {
+    const out = [], tol = (a.length ? a[a.length - 1] : 0) * 0.1;
+    for (const high of [true, false]) {
+      const s = swings.filter(q => q.high === high).slice(-12);
+      for (let i = 1; i < s.length; i++) for (let j = 0; j < i; j++) {
+        if (Math.abs(s[i].price - s[j].price) > tol) continue;
+        const price = high ? Math.max(s[i].price, s[j].price) : Math.min(s[i].price, s[j].price);
+        if (b.slice(s[i].i + 1).some(x => high ? x.h > price : x.l < price)) continue;
+        out.push({ i: s[j].i, j: s[i].i, price, high, name: high ? 'EQH' : 'EQL' });
+      }
+    }
+    return out;
+  }
+
   const fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23',
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
   const cache = new Map();
@@ -211,9 +245,10 @@
     /* "Bias-Aligned Only": keep a block only if swing bias agreed on the candle that created it */
     if (o.ob && o.ob.aligned) blocks = blocks.filter(z => main.biasAt[z.born] === z.dir);
     const obs = zoneState(b, blocks, main.events);
-    const c = b.map(x => x.c);
-    return { bars: b, main, internal, fvgs: gaps, obs, liq: liquidity(b), atr: atr(b),
+    const c = b.map(x => x.c), a = atr(b);
+    markUsed(b, obs, a); markUsed(b, gaps, a);
+    return { bars: b, main, internal, fvgs: gaps, obs, liq: liquidity(b), atr: a, equal: equalLevels(b, main.swings, a),
       ema20: ema(c, 20), ema50: ema(c, 50), ema200: ema(c, 200), rsi: rsi(c), closes: c };
   }
-  Object.assign(T, { ema, sma, atr, rsi, structure, phase, fvgs, orderBlocks, zoneState, liquidity, openingRange, aggregate, stage, htfContext, weekKey, analyze, ny, tradeDay, SESSIONS });
+  Object.assign(T, { ema, sma, atr, rsi, structure, phase, fvgs, orderBlocks, zoneState, liquidity, openingRange, markUsed, equalLevels, aggregate, stage, htfContext, weekKey, analyze, ny, tradeDay, SESSIONS });
 })(typeof window !== 'undefined' ? (window.T58 = window.T58 || {}) : (global.T58 = global.T58 || {}));

@@ -32,9 +32,16 @@
     if (scan.kind === 'image') {
       const tf = scan.tf || d.profile.tf;
       const r = T.vision.read(scan.data, d.crop, d.colors);
-      scan.read = r; scan.error = null;
+      scan.read = r; scan.error = null; scan.mismatch = null;
       scan.axis = T.axis.read(scan.data, d.crop);
       if (r.bars.length < 30 || r.quality < 0.6) { scan.error = `Chart unclear: ${r.bars.length} candles read. Use a candlestick chart with 60+ candles, adjust the chart area, or pick the candle colors.`; scan.result = null; return; }
+      /* a chart of another market must not set off (or be remembered as) the selected instrument */
+      const sc = scaleOf(), recent = Math.abs(Date.now() - scan.end) < 15 * 60e3;
+      const onScreen = sc ? +(sc.b + sc.m * r.bars[r.bars.length - 1].c).toFixed(2) : NaN;
+      scan.price = onScreen;
+      scan.mismatch = S.mismatch(d.profile.instrument, onScreen, scan.end);
+      if (scan.mismatch) { scan.error = `This does not look like ${d.profile.instrument}: ${scan.mismatch.why}. Alerts are paused for this chart.`; scan.result = null; return; }
+      if (recent && sc) { d.lastScan = { inst: d.profile.instrument, tf, price: onScreen }; S.rememberPrice(d.profile.instrument, onScreen, scan.end); }
       /* the candle memory keeps zooming and scrolling from changing the analysis (js/history.js) */
       scan.prep = T.prepare(r.bars, { scale: scaleOf(), tf, now: scan.end });
       scan.bars = scan.prep.bars;
@@ -127,7 +134,7 @@
   }
   function runAlerts() {
     if (!d.alerts || !scan || !scan.result || scan.demo || Math.abs(Date.now() - scan.end) > 15 * 60e3) return;
-    const events = T.alerts.check(d, { E: scan.result.E, inst: d.profile.instrument, price: pricer(), bars: scan.bars, now: scan.end });
+    const events = T.alerts.check(d, { results: scan.result.results, inst: d.profile.instrument, price: pricer(), bars: scan.bars, now: scan.end });
     commit();
     const stop = S.today(Date.now()).stop;
     events.forEach(e => notify(e.title, stop ? `${e.body} · ${stop}` : e.body));
@@ -196,12 +203,12 @@
   }
   /* countdowns in New York time */
   function sessions() {
-    const m = T.ny(Date.now()).min, o = +d.orb.open.slice(0, 2) * 60 + +d.orb.open.slice(3), st = S.strategy();
+    const orb = T.orbSettings(d.orb, d.profile.instrument), m = T.ny(Date.now()).min, o = +orb.open.slice(0, 2) * 60 + +orb.open.slice(3), st = S.strategy();
     const left = (at) => { const k = (at - m + 1440) % 1440; return k >= 60 ? `${Math.floor(k / 60)}h ${k % 60}m` : `${k}m`; };
     const open = T.inWindow(st, Date.now());
     const to = +st.to.slice(0, 2) * 60 + +st.to.slice(3), from = +st.from.slice(0, 2) * 60 + +st.from.slice(3);
     return `<div><span>${open ? 'Window closes' : 'Window opens'}</span><b class="${open ? 'LONG' : ''}">${left(open ? to : from)}</b></div>
-      <div><span>London 03:00</span><b>${left(180)}</b></div><div><span>${m >= o && m < o + +d.orb.minutes ? 'ORB range ends' : 'NY open ' + d.orb.open}</span><b>${left(m >= o && m < o + +d.orb.minutes ? o + +d.orb.minutes : o)}</b></div>`;
+      <div><span>London 03:00</span><b>${left(180)}</b></div><div><span>${m >= o && m < o + +orb.minutes ? 'ORB range ends' : 'NY open ' + orb.open}</span><b>${left(m >= o && m < o + +orb.minutes ? o + +orb.minutes : o)}</b></div>`;
   }
   function riskBanner() {
     const t = S.today(Date.now());
@@ -258,9 +265,17 @@
     }
     return h;
   }
+  /* Android app only: start and stop the floating scanner from inside the app */
+  function scannerCard() {
+    const n = native(); if (!n || !n.startScanner) return '';
+    const on = n.isScanning();
+    return `<div class="card scanner ${on ? 'on' : ''}"><div class="pulse"><i></i></div><div class="grow"><b>Floating scanner</b><small>${on ? 'Running. Open your chart and tap the bubble.' : 'Reads your chart over any app and alerts you.'}</small></div>
+      <button class="sm ${on ? 'danger' : 'primary'}" data-act="${on ? 'scanner-stop' : 'scanner-start'}">${on ? 'Stop' : 'Start'}</button></div>`;
+  }
   function scanView() {
     const st = S.strategy();
     if (!scan) return `<h1>${d.profile.name ? 'Ready, ' + esc(d.profile.name) : 'Scan any chart'}</h1>
+      ${scannerCard()}
       <div class="plan clockbar" id="sessions">${sessions()}</div>
       ${isDTR() ? dtrCard() : ''}
       <button class="hero primary" data-act="upload">Scan a chart screenshot<small>TradingView, AlphaTrader, MT5, any candlestick chart</small></button>
@@ -275,7 +290,8 @@
     const r = scan.result, E = r && r.E, P = pricer();
     let h = `<div class="row between" style="margin-bottom:10px"><button class="sm ghost" data-act="clear">← New scan</button>${live ? '<button class="sm danger" data-act="stop">● Stop live watch</button>' : `<span class="badge">${esc(scan.label || (scan.kind === 'image' ? scan.read.bars.length + ' on screen' + (scan.prep && scan.prep.mode !== 'screen' ? ' · ' + scan.bars.length + ' remembered' : '') : ''))}</span>`}</div>`;
     if (S.today(Date.now()).stop) h += riskBanner();
-    if (scan.error) h += `<div class="card"><div class="verdict"><b class="WAIT">WAIT</b></div><p style="margin-top:8px">${esc(scan.error)}</p></div>`;
+    if (scan.error) h += `<div class="card"><div class="verdict"><b class="WAIT">WAIT</b></div><p style="margin-top:8px">${esc(scan.error)}</p>${scan.mismatch ?
+      `<div class="grid" style="margin-top:12px">${scan.mismatch.suggest ? `<button class="primary" data-act="inst" data-v="${scan.mismatch.suggest}">Switch to ${scan.mismatch.suggest}</button>` : ''}<button data-act="accept-inst">It is ${esc(d.profile.instrument)}</button></div>` : ''}</div>`;
     else {
       h += `<div class="card head ${E.verdict}-card"><div class="verdict"><b class="${E.verdict}">${E.verdict}</b><span class="badge">${E.grade ? 'Grade ' + E.grade : E.passed + '/' + E.total + ' rules'}</span></div>
         <div class="meter"><i style="width:${E.total ? E.passed / E.total * 100 : 0}%"></i></div>
@@ -311,11 +327,17 @@
         <div class="grid"><button data-act="cancel">Cancel</button><button class="primary" data-act="save-strategy">Save</button></div>`;
     }
     const names = { structure: 'Swing structure · BOS / CHoCH', internal: 'Internal structure', ob: 'Order blocks', fvg: 'Fair value gaps', liquidity: 'Liquidity · PDH/PDL · sweeps', sessions: 'Asia / London / NY sessions', fib: 'Fib 0.5 / 0.618 / 0.786', volume: 'Volume profile (CSV data only)' };
-    const o = d.orb, pick = (k, l, opts) => `<label>${l}<select data-orb="${k}">${opts.map(([v, t]) => `<option value="${v}" ${String(o[k]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
-    const orbSettings = `<div class="grid" style="margin-top:12px"><label>Range starts (ET)<input type="time" data-orb="open" value="${o.open}"></label>${pick('minutes', 'Range length', [[5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '60 min']])}
-      ${pick('entry', 'Entry', [['close', 'Candle close outside'], ['break', 'Touch of the level']])}${pick('stop', 'Stop loss', [['range', 'Other side of range'], ['mid', 'Middle of range']])}${pick('targetR', 'Take profit', [[1, '1R'], [1.5, '1.5R'], [2, '2R'], [3, '3R']])}</div>`;
+    const o = T.orbSettings(d.orb, d.profile.instrument), auto = d.orb.auto !== false, lock = auto ? 'disabled' : '';
+    const pick = (k, l, opts, fixed) => `<label>${l}<select data-orb="${k}" ${fixed ? lock : ''}>${opts.map(([v, t]) => `<option value="${v}" ${String(o[k]) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+    const orbSettings = `<label class="switch" style="margin-top:8px">Auto settings for ${esc(d.profile.instrument)}<input type="checkbox" data-orb="auto" ${auto ? 'checked' : ''}></label>
+      <div class="grid" style="margin-top:12px"><label>Range starts (ET)<input type="time" data-orb="open" value="${o.open}" ${lock}></label>${pick('minutes', 'Range length', [[5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '60 min']], true)}
+      ${pick('targetR', 'Take profit', [[1, '1R'], [1.5, '1.5R'], [2, '2R'], [3, '3R']], true)}${pick('entry', 'Entry', [['close', 'Candle close'], ['break', 'Level touch']])}${pick('stop', 'Stop loss', [['range', 'Far side'], ['mid', 'Midpoint']])}</div>
+      <label class="switch">Trade the second break if the first one fails<input type="checkbox" data-orb="second" ${o.second ? 'checked' : ''}></label>
+      <p class="mute">Auto uses the starting points from public backtests. They are not proof of an edge: forward-test first.</p>
+      <button class="sm wide" data-act="orb-reset">Reset ORB settings</button>`;
     return `<h1>Strategies</h1>${S.strategies().map(s => { const on = s.id === d.strategyId; return `<div class="card ${on ? 'active' : ''}"><b>${esc(s.name)}</b><p class="mute">${esc(s.desc || 'Custom strategy')}</p>
       <div class="row" style="margin-top:10px"><button class="sm ${on ? 'primary' : ''}" data-act="use" data-v="${esc(s.id)}">${on ? '✓ Active' : 'Use'}</button>
+      ${on ? '' : `<button class="sm ${d.watchStrategies.includes(s.id) ? 'watching' : ''}" data-act="watch-st" data-v="${esc(s.id)}">${d.watchStrategies.includes(s.id) ? '🔔 Alerting' : '🔔 Alert me too'}</button>`}
       ${s.type ? '' : `<button class="sm" data-act="edit" data-v="${esc(s.id)}">${s.builtin ? 'Duplicate' : 'Edit'}</button>`}${s.builtin ? '' : `<button class="sm danger" data-act="del" data-v="${esc(s.id)}">Delete</button>`}</div>${s.type === 'orb' && on ? orbSettings : ''}${s.type === 'dtr' && on ? '<p class="mute" style="margin-top:10px">Set macro and news, then scan one M3 chart on the Scan tab. Full rules are under Resources.</p>' : ''}</div>`; }).join('')}
       <button class="wide" style="margin-bottom:16px" data-act="new">+ Build a strategy</button>
       <div class="card"><h2>Chart layers</h2><p class="mute" style="margin-bottom:6px">Shown when the chart is set to “All layers”.</p>${Object.entries(names).map(([k, l]) => `<label class="switch">${l}<input type="checkbox" data-on="${k}" ${d.on[k] ? 'checked' : ''}></label>`).join('')}
@@ -326,22 +348,28 @@
       <button class="wide" data-act="add-ind">+ Add indicator</button></div>`;
   }
   function alertsView() {
-    const P = (x) => Number(x).toLocaleString('en-US', { maximumFractionDigits: 6 }), state = notifyState(), t = d.trade, e = d.email;
+    const P = (x) => Number(x).toLocaleString('en-US', { maximumFractionDigits: 6 }), state = notifyState(), live = T.alerts.live(d), active = S.strategy().id;
     return `<h1>Alerts</h1>
       <div class="card"><h2>Notifications</h2>
       <label class="switch">Alerts on<input type="checkbox" data-set="alerts" ${d.alerts ? 'checked' : ''}></label>
       <label class="switch">Sound<input type="checkbox" data-set="sound" ${d.sound ? 'checked' : ''}></label>
       <label class="switch">Track entry, SL and TP of new setups<input type="checkbox" data-set="autoTrade" ${d.autoTrade ? 'checked' : ''}></label>
+      <label class="switch">Heads-up when price is close to an entry<input type="checkbox" data-set="headsUp" ${d.headsUp !== false ? 'checked' : ''}></label>
       <div class="grid" style="margin-top:10px"><button data-act="notify-on">${state === 'granted' ? '✓ Allowed' : 'Allow notifications'}</button><button data-act="notify-test">Send test</button></div>
       <p class="mute" style="margin-top:10px">Alerts fire only while T58 can see your chart: the Android floating scanner on auto watch, or live watch on a computer. For alerts with your phone locked, use TradingView (steps below).</p></div>
-      ${t ? `<div class="card active"><h2>Tracking</h2><b class="${t.dir === 1 ? 'LONG' : 'SHORT'}">${t.dir === 1 ? 'LONG' : 'SHORT'} ${esc(t.inst)}</b> <span class="badge">${t.stage === 'open' ? 'in trade' : 'waiting for entry'}</span>
-        <p>Entry ${P(t.entry)} · SL ${P(t.stop)} · TP ${P(t.target)}</p><button class="sm danger" data-act="untrack" style="margin-top:8px">Stop tracking</button></div>` : ''}
+      <div class="card ${live.length ? 'active' : ''}"><h2>Tracking${live.length ? ` <span class="badge ok">${live.length}</span>` : ''}</h2>
+        ${live.length ? live.map(w => `<div class="watch"><div><b class="${w.dir === 1 ? 'LONG' : 'SHORT'}">${w.dir === 1 ? 'LONG' : 'SHORT'} ${esc(w.inst)}</b> <span class="badge">${w.stage === 'open' ? 'in trade' : 'waiting for entry'}</span>
+          <small>${esc(w.sname || 'Manual')} · Entry ${P(w.entry)} · SL ${P(w.stop)} · TP ${P(w.target)}</small></div><button class="sm ghost danger" data-act="untrack" data-v="${w.id}" aria-label="Stop this alert">✕</button></div>`).join('') +
+          (live.length > 1 ? '<button class="sm danger wide" data-act="untrack" data-v="">Stop all</button>' : '') : '<p class="mute">Nothing yet. Tap “Alert me on these” on a ticket, or turn on more strategies below.</p>'}</div>
+      <div class="card"><h2>Strategies that alert you</h2><p class="mute" style="margin-bottom:6px">Each scan checks all of these on the same chart. Every setup is tracked separately.</p>
+        ${S.strategies().map(s => `<label class="switch">${esc(s.name)}${s.id === active ? ' <span class="badge">active</span>' : ''}<input type="checkbox" data-watch="${esc(s.id)}" ${s.id === active || d.watchStrategies.includes(s.id) ? 'checked' : ''} ${s.id === active ? 'disabled' : ''}></label>`).join('')}</div>
       <div class="card"><h2>Price alert</h2><p class="mute">Instrument: ${esc(d.profile.instrument)}</p><div class="grid"><label>Price<input id="a-price" type="number" inputmode="decimal" step="any"></label><label>When price is<select id="a-cond"><option value="above">At or above</option><option value="below">At or below</option></select></label></div>
       <label>Note (optional)<input id="a-note" maxlength="60"></label><button class="primary wide" data-act="add-alert">+ Add alert</button>
       ${d.priceAlerts.length ? [...d.priceAlerts].reverse().map(a => `<div class="row between level"><span class="${a.active ? '' : 'mute'}">${esc(a.inst)} ${a.cond === 'above' ? '▲' : '▼'} <b>${P(a.level)}</b> <small class="mute">${esc(a.note)}${a.active ? '' : ' · triggered'}</small></span><button class="sm ghost danger" data-act="rm-alert" data-v="${a.id}">Remove</button></div>`).join('') : ''}</div>
       ${pushCard()}
       ${levelsCard()}
-      ${T.guide.emailCard(d, esc)}`;
+      ${T.guide.emailCard(d, esc)}
+      ${d.alertLog.length ? `<div class="card"><h2>History <button class="sm ghost" data-act="clear-log">Clear</button></h2>${d.alertLog.slice(-25).reverse().map(a => `<div class="level"><b>${esc(a.title)}</b><small class="mute block">${new Date(a.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${esc(a.body)}</small></div>`).join('')}</div>` : ''}`;
   }
   /* ntfy: free push to the phone, works with T58 closed */
   function pushCard() {
@@ -358,13 +386,12 @@
   }
   /* TradingView watches the levels on its servers, so this works with the phone locked */
   function levelsCard() {
-    const t = d.trade, P = (x) => Number(x).toLocaleString('en-US', { maximumFractionDigits: 6, useGrouping: false });
     return `<div class="card"><h2>Entry alerts with your phone locked</h2>
-      <p class="mute">T58 can only check prices while it sees your chart. To be told at your entry even with the screen off, let TradingView watch the levels.</p>
+      <p class="mute">T58 can only check prices while it sees your chart. To be told at your entry even with the screen off, let TradingView watch everything you are tracking.</p>
       <ol class="steps">
-      ${T.guide.step(1, 'Copy the levels script', '<button class="wide" data-act="copy-file" data-v="tradingview/t58_levels_alerts.pine">Copy T58 Levels script</button>')}
-      ${T.guide.step(2, 'Add it and type your levels', `Pine Editor → paste → <em>Add to chart</em>. In its settings type ${t ? `<em>${t.dir === 1 ? 'Long' : 'Short'}</em>, entry <em>${P(t.entry)}</em>, stop <em>${P(t.stop)}</em>, target <em>${P(t.target)}</em>` : 'the direction, entry, stop and target from your ticket'}.`)}
-      ${T.guide.step(3, 'Create the alert', 'Alert clock → Condition <em>T58 Levels</em> → <em>Any alert() function call</em>. Tick <em>Notify in app</em> for a push from the TradingView app.' + (T.push.valid(d.push.topic) ? ` For ntfy too, tick <em>Webhook URL</em> and paste <b class="mono">${esc(T.push.link(d.push.topic))}</b>.` : ''))}
+      ${T.guide.step(1, 'Copy the watchlist script', '<button class="wide" data-act="copy-file" data-v="tradingview/t58_watchlist_alerts.pine">Copy T58 Watchlist script</button>')}
+      ${T.guide.step(2, 'Add it and paste your levels', 'Pine Editor → paste → <em>Add to chart</em>. Then paste your watchlist into its settings.<button class="primary wide" data-act="copy-watchlist">Copy my watchlist</button>')}
+      ${T.guide.step(3, 'Create the alert', 'Alert clock → Condition <em>T58 Watchlist</em> → <em>Any alert() function call</em>. Tick <em>Notify in app</em> and <em>Send email</em>. Remake it when your list changes.' + (T.push.valid(d.push.topic) ? ` For ntfy too, tick <em>Webhook URL</em> and paste <b class="mono">${esc(T.push.link(d.push.topic))}</b>.` : ''))}
       </ol><p class="mute">TradingView's free plan limits script alerts; webhooks need a paid plan.</p></div>`;
   }
   function journalView() {
@@ -406,7 +433,7 @@
   }
   /* script text is fetched ahead of the tap so the clipboard write happens inside the tap */
   const files = {};
-  if (location.protocol.startsWith('http')) for (const p of ['tradingview/t58_smc_suite.pine', 'tradingview/t58_orb_alerts.pine', 'tradingview/t58_levels_alerts.pine'])
+  if (location.protocol.startsWith('http')) for (const p of ['tradingview/t58_smc_suite.pine', 'tradingview/t58_orb_alerts.pine', 'tradingview/t58_levels_alerts.pine', 'tradingview/t58_watchlist_alerts.pine'])
     fetch(p).then(r => r.ok ? r.text() : null).then(t => { if (t) files[p] = t; }).catch(() => {});
   function copyText(text, done) {
     const old = () => { const a = document.createElement('textarea'); a.value = text; document.body.appendChild(a); a.select();
@@ -443,7 +470,8 @@
     upload: () => $('#file').click(), csv: () => $('#csv').click(), paste, demo, live: startLive, stop: stopLive,
     help: () => toast('Screenshot a chart with the price labels showing, then tap Scan.'),
     go: (v) => { tab = v; render(); }, clear: () => { stopLive(); scan = null; tap = null; render(); },
-    inst: (v) => { d.profile.instrument = v; commit(); process(); render(); },
+    inst: (v) => { S.setInstrument(v); process(); if (scan && !scan.demo) runAlerts(); render(); },
+    'accept-inst': () => { S.acceptPrice(d.profile.instrument, scan.price); process(); runAlerts(); render(); },
     tf: (v) => { d.profile.tf = v; commit(); if (scan && scan.kind === 'image') { scan.tf = v; process(); } render(); },
     bias: (v) => { scan.bias = +v; process(); render(); },
     view: (v) => { d.view = v; commit(); render(); },
@@ -454,19 +482,26 @@
     autocolors: () => { d.colors = null; commit(); process(); render(); },
     'save-img': () => download('t58-scan.png', $('#chart').toDataURL('image/png')),
     copy: (v) => { navigator.clipboard ? navigator.clipboard.writeText(v).then(() => toast('Copied ' + v), () => toast(v)) : toast(v); },
-    arm: () => { const p = scan.result.E.plan, P = pricer();
-      d.trade = { inst: d.profile.instrument, dir: p.dir, entry: P.num(p.entry), stop: P.num(p.stop), target: P.num(p.target), at: Date.now(), stage: p.market ? 'open' : 'pending' };
+    arm: () => { const P = pricer(), x = scan.result.results[0], last = P.num(scan.bars[scan.bars.length - 1].c);
+      T.alerts.arm(d, { ...T.alerts.watchFrom(d.profile.instrument, x, x.E.plan, P, last, { tf: scan.tf || d.profile.tf }), manual: true });
       d.alerts = true; commit(); askNotify(true); toast(d.push.on ? 'Tracking entry, stop and target. Push goes to your phone when T58 sees it.' : 'Tracking entry, stop and target. For alerts with T58 closed, see Alerts.'); },
     share: () => { const t = ticketText(), text = `${t.title}: ${t.body}`; if (navigator.share) navigator.share({ text }).catch(() => {}); else actions.copy(text); },
     mail: () => { const t = ticketText(); toast('Sending…'); T.alerts.email(d, t.title, t.body).then(() => toast('Email sent'), e => toast(e.message)); },
-    'orb-alerts': () => { const o = scan.result.E.orb, P = pricer(), inst = d.profile.instrument;
-      T.alerts.addPrice(d, inst, P.num(o.high), 'above', 'ORB breakout up'); T.alerts.addPrice(d, inst, P.num(o.low), 'below', 'ORB breakout down');
+    'orb-alerts': () => { const o = scan.result.E.orb, P = pricer(), inst = d.profile.instrument, st = S.strategy();
+      const last = P.num(scan.bars[scan.bars.length - 1].c), group = inst + '|orb|' + T.tradeDay(Date.now());
+      if (o.levels) for (const l of o.levels) T.alerts.arm(d, { inst, sid: st.id, sname: st.name, dir: l.dir, entry: P.num(l.entry), stop: P.num(l.stop), target: P.num(l.target), ref: last, group, confirm: o.confirm, manual: true });
+      else { T.alerts.addPrice(d, inst, P.num(o.high), 'above', 'ORB breakout up'); T.alerts.addPrice(d, inst, P.num(o.low), 'below', 'ORB breakout down'); }
       d.alerts = true; commit(); askNotify(true); toast('Breakout alerts added'); },
     'level-alert': (v) => { const [level, cond, name] = v.split(':'); T.alerts.addPrice(d, d.profile.instrument, level, cond, name); d.alerts = true; commit(); askNotify(true); toast(`Alert added at ${level}`); },
     'add-alert': () => { const v = parseFloat($('#a-price').value); if (!Number.isFinite(v)) return toast('Enter a price');
       T.alerts.addPrice(d, d.profile.instrument, v, $('#a-cond').value, $('#a-note').value.trim()); d.alerts = true; commit(); askNotify(true); render(); },
     'rm-alert': (v) => { d.priceAlerts = d.priceAlerts.filter(a => a.id !== v); commit(); render(); },
-    untrack: () => { d.trade = null; commit(); render(); },
+    untrack: (v) => { v ? T.alerts.cancel(d, v) : T.alerts.cancelAll(d); commit(); render(); },
+    'watch-st': (v) => { const on = d.watchStrategies.includes(v); d.watchStrategies = on ? d.watchStrategies.filter(x => x !== v) : d.watchStrategies.concat(v);
+      commit(); process(); if (!on) askNotify(true); render(); },
+    'clear-log': () => { d.alertLog = []; commit(); render(); },
+    'copy-watchlist': () => { const t = T.alerts.tvLines(d); t ? copyText(t, 'Watchlist copied. Paste it into the T58 Watchlist script.') : toast('Nothing is being tracked yet'); },
+    'scanner-start': () => native().startScanner(), 'scanner-stop': () => { native().stopScanner(); setTimeout(render, 500); },
     'notify-on': () => askNotify(false),
     'push-new': () => { if (T.push.valid(d.push.topic) && !confirm('Make a new channel name? You will need to subscribe to the new one in ntfy.')) return;
       d.push.topic = T.push.newTopic(); commit(); render(); toast('Channel created. Now open it in ntfy.'); },
@@ -496,6 +531,7 @@
     'export-csv': () => { const cols = ['at', 'verdict', 'inst', 'tf', 'strategy', 'entry', 'stop', 'target', 'rr', 'result'];
       const q = (v) => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
       download('t58-journal.csv', URL.createObjectURL(new Blob([[cols.join(',')].concat(d.journal.map(x => cols.map(k => q(k === 'at' ? new Date(x.at).toISOString() : x[k])).join(','))).join('\n')], { type: 'text/csv' }))); },
+    'orb-reset': () => { d.orb = { ...T.ORB_DEFAULTS }; commit(); process(); render(); },
     use: (v) => { d.strategyId = v; commit(); process(); render(); },
     new: () => { editing = { id: 'c' + Date.now(), isNew: true, name: 'My strategy', rules: { trigger: 'req', zone: 'req', rr: 'req' }, minRR: 2, from: '02:00', to: '10:00' }; render(); },
     edit: (v) => { const s = S.strategies().find(s => s.id === v); editing = JSON.parse(JSON.stringify(s)); if (s.builtin) Object.assign(editing, { id: 'c' + Date.now(), builtin: false, isNew: true, name: s.name + ' (copy)', desc: '' }); render(); scrollTo(0, 0); },
@@ -505,7 +541,7 @@
       if (!Object.values(rules).includes('req')) return toast('Make at least one rule Required');
       const s = { id: editing.id, name: $('#s-name').value.trim() || 'My strategy', minRR: +$('#s-rr').value || 2, from: $('#s-from').value || '00:00', to: $('#s-to').value || '23:59', rules };
       d.custom = d.custom.filter(c => c.id !== s.id).concat(s); d.strategyId = s.id; editing = null; commit(); process(); render(); },
-    del: (v) => { if (!confirm('Delete this strategy?')) return; d.custom = d.custom.filter(c => c.id !== v); if (d.strategyId === v) d.strategyId = 'm15pro'; commit(); process(); render(); },
+    del: (v) => { if (!confirm('Delete this strategy?')) return; d.custom = d.custom.filter(c => c.id !== v); d.watchStrategies = d.watchStrategies.filter(x => x !== v); if (d.strategyId === v) d.strategyId = 'm15pro'; commit(); process(); render(); },
     'add-ind': () => { const period = Math.max(2, Math.min(500, Math.round(+$('#i-len').value || 20))); d.indicators.push({ type: $('#i-type').value, period, color: $('#i-col').value, on: true }); commit(); render(); },
     'rm-ind': (v) => { d.indicators.splice(+v, 1); commit(); render(); },
     'add-news': () => { const date = $('#n-date').value; if (!date) return toast('Pick a date'); d.news.push({ date, before: $('#n-time').value || null }); d.news.sort((a, b) => a.date.localeCompare(b.date)); commit(); process(); render(); },
@@ -534,11 +570,15 @@
       scan.tf = String(Math.max(1, Math.round(Math.min(...bars.slice(-20).slice(1).map((b, i) => b.t - bars.slice(-20)[i].t)) / 60e3)));
       scan.decimals = Math.min(6, Math.max(2, ...bars.slice(-50).map(b => (String(b.c).split('.')[1] || '').length))); process(); tab = 'scan'; render(); }).catch(err => toast(err.message)); t.value = ''; }
     else if (t.id === 'backup' && t.files[0]) { t.files[0].text().then(x => { const o = JSON.parse(x); if (!o.profile) throw 0; d = S.replace(o); render(); toast('Backup restored'); }).catch(() => toast('Not a T58 backup file')); t.value = ''; }
+    else if (t.dataset.watch) { actions['watch-st'](t.dataset.watch); }
     else if (t.dataset.on) { d.on[t.dataset.on] = val; commit(); }
     else if (t.dataset.ind) { d.indicators[+t.dataset.ind].on = val; commit(); }
     else if (t.dataset.thesis !== undefined) { d.dtr.macro[d.profile.instrument].note = val.trim(); commit(); }
     else if (t.dataset.set) { d[t.dataset.set] = t.dataset.set === 'liveSeconds' ? Math.max(10, +val || 15) : val; commit(); process(); }
-    else if (t.dataset.orb) { const k = t.dataset.orb; d.orb[k] = k === 'minutes' || k === 'targetR' ? +val : val || d.orb[k]; commit(); process(); render(); }
+    else if (t.dataset.orb) { const k = t.dataset.orb;
+      /* turning Auto off starts from the numbers you were just looking at */
+      if (k === 'auto' && !val) d.orb = { ...T.orbSettings(d.orb, d.profile.instrument) };
+      d.orb[k] = k === 'minutes' || k === 'targetR' ? +val : t.type === 'checkbox' ? val : val || d.orb[k]; commit(); process(); render(); }
     else if (t.dataset.limit) { d.limits[t.dataset.limit] = Math.max(0, +val || 0); commit(); }
     else if (t.dataset.push) { d.push[t.dataset.push] = val; commit(); render(); }
     else if (t.dataset.email) { d.email[t.dataset.email] = t.type === 'checkbox' ? val : val.trim(); commit(); }

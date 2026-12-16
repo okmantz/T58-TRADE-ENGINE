@@ -174,7 +174,10 @@
         const past = T.structure(b.slice(0, signal + 1)).swings.filter(w => w.high).map(w => w.price);
         /* the M30 swings of this same chart are further targets */
         const m30s = h30.length >= TUNE.m30Min ? T.structure(h30).swings.filter(w => w.high === (dir === 1)).slice(-6).map(w => w.price * dir) : [];
-        const liq = past.concat(leg.end * dir, m30s);
+        /* handbook p.12: equal highs / lows and opposing M30 midpoints are also objectives */
+        const equal = (A.equal || []).filter(q => q.high === (dir === 1) && q.i <= signal).map(q => q.price * dir);
+        const opposing = h30.length >= TUNE.m30Min ? m30Candles(h30, -dir).map(z => z.mid * dir) : [];
+        const liq = past.concat(leg.end * dir, m30s, equal, opposing);
         room = [...new Set(liq)].filter(t => t - entry >= TUNE.minTargetR * risk).sort((p, q) => p - q);
         const after = b.slice(signal + 1);
         const stopped = after.some(y => y.l <= stop), run = (b[b.length - 1].c - entry) / risk;

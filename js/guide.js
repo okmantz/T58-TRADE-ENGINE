@@ -12,7 +12,8 @@
     ['TradingView scripts', [
       ['SMC Structure Suite', 'tradingview/t58_smc_suite.pine', 'Indicator with BOS / CHoCH and sweep alerts'],
       ['Classic ORB Alerts', 'tradingview/t58_orb_alerts.pine', 'Opening range breakout with entry, SL, TP'],
-      ['T58 Trade Levels', 'tradingview/t58_levels_alerts.pine', 'Push at your entry, stop and target, phone locked']]]];
+      ['T58 Trade Levels', 'tradingview/t58_levels_alerts.pine', 'Push at your entry, stop and target, phone locked'],
+      ['T58 Watchlist', 'tradingview/t58_watchlist_alerts.pine', 'Every tracked setup in one TradingView alert']]]];
   /* the Android app has no PDF viewer, so it opens the published copy in the browser */
   const link = (path) => (location.protocol === 'file:' ? PAGES : '') + path;
 
