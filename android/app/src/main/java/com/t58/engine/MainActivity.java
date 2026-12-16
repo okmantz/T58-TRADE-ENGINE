@@ -18,7 +18,6 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
@@ -32,19 +31,10 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#050818"));
+        root.setBackgroundColor(Color.parseColor("#04060d"));
         root.setFitsSystemWindows(true);
-
-        LinearLayout bar = new LinearLayout(this);
-        Button start = new Button(this);
-        start.setText("Start floating scanner");
-        start.setOnClickListener(v -> startFlow());
-        Button stop = new Button(this);
-        stop.setText("Stop");
-        stop.setOnClickListener(v -> stopService(new Intent(this, OverlayService.class)));
-        bar.addView(start, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(stop);
-        root.addView(bar);
+        getWindow().setStatusBarColor(Color.parseColor("#04060d"));
+        getWindow().setNavigationBarColor(Color.parseColor("#04060d"));
 
         web = new WebView(this);
         WebSettings s = web.getSettings();
@@ -55,6 +45,15 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Object() {
             @JavascriptInterface
             public void notify(String title, String body) { runOnUiThread(() -> post(title, body)); }
+
+            @JavascriptInterface
+            public void startScanner() { runOnUiThread(() -> startFlow()); }
+
+            @JavascriptInterface
+            public void stopScanner() { runOnUiThread(() -> stopService(new Intent(MainActivity.this, OverlayService.class))); }
+
+            @JavascriptInterface
+            public boolean isScanning() { return OverlayService.running; }
         }, "AndroidApp");
         web.setWebChromeClient(new WebChromeClient() {
             @Override

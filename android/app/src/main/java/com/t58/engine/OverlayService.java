@@ -41,6 +41,7 @@ import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -54,6 +55,9 @@ import java.nio.ByteBuffer;
 public class OverlayService extends Service {
     private static final int ONGOING = 1, STOPPED = 2;
     private static final String ACTION_SCAN = "com.t58.engine.SCAN", ACTION_STOP = "com.t58.engine.STOP";
+
+    /** Read by the app screen to show Start or Stop. */
+    static volatile boolean running = false;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private WindowManager windows;
@@ -72,11 +76,14 @@ public class OverlayService extends Service {
     private int alertId = 100;
 
     /* choices made on the overlay, sent with the next scan */
-    private String forcedTf = "", strategy = "", view = "";
+    private String forcedTf = "", view = "";
     private Boolean news = null;
     private JSONObject crop = null;
     private JSONArray cal = null;
     private JSONObject lastResult = null;
+    /** Which list is open in the panel: "", "instrument", "strategy" or "tracking". */
+    private String picker = "";
+    private int watching = 0, blindScans = 0;
 
     /* Follow the chart: while a drawing is up, watch a coarse copy of the screen. When you scroll,
        zoom or swipe, the drawing is taken down at once (it would no longer sit on the candles) and
@@ -92,7 +99,7 @@ public class OverlayService extends Service {
         @Override
         public void run() {
             if (!auto) return;
-            scan();
+            if (picker.isEmpty()) scan(); // do not pull a list away while you are choosing from it
             main.postDelayed(this, autoMs);
         }
     };
@@ -149,6 +156,7 @@ public class OverlayService extends Service {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, null, null, null);
         createEngine();
         createBubble();
+        running = true;
         return START_NOT_STICKY;
     }
 
@@ -219,8 +227,12 @@ public class OverlayService extends Service {
         bubble.setText("T58");
         bubble.setGravity(Gravity.CENTER);
         bubble.setTypeface(Typeface.DEFAULT_BOLD);
-        paintBubble("#27d3ff");
-        bubbleParams = params(dp(58), dp(58), 0);
+        bubble.setTextSize(13);
+        bubble.setLetterSpacing(0.04f);
+        bubble.setLineSpacing(0, 0.95f);
+        bubble.setElevation(dp(10));
+        paintBubble(ACCENT);
+        bubbleParams = params(dp(60), dp(60), 0);
         bubbleParams.gravity = Gravity.TOP | Gravity.START;
         bubbleParams.x = dp(8);
         bubbleParams.y = height / 2;
@@ -253,7 +265,8 @@ public class OverlayService extends Service {
                     case MotionEvent.ACTION_UP:
                         main.removeCallbacks(hold);
                         if (!moved && !held) {
-                            if (drawing != null) clear(); else scan();
+                            picker = "";
+                            if (drawing != null || panel != null) clear(); else scan();
                         }
                         return true;
                     default:
@@ -267,13 +280,22 @@ public class OverlayService extends Service {
 
     private void paintBubble(String color) {
         bubble.setTextColor(Color.parseColor(color));
-        bubble.setBackground(shape("#ee0a1028", color, 29));
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.parseColor("#f5172247"), Color.parseColor("#f5060912")});
+        g.setShape(GradientDrawable.OVAL);
+        g.setStroke(dp(2), Color.parseColor(color));
+        bubble.setBackground(g);
+    }
+
+    private void bubbleText() {
+        bubble.setText((auto ? "AUTO" : "T58") + (watching > 0 ? "\n\uD83D\uDD14" + watching : ""));
     }
 
     private void toggleAuto() {
         auto = !auto;
+        blindScans = 0;
         Toast.makeText(this, auto ? "Auto watch on: scanning every " + autoMs / 1000 + "s" : "Auto watch off", Toast.LENGTH_SHORT).show();
-        bubble.setText(auto ? "AUTO" : "T58");
+        bubbleText();
         main.removeCallbacks(autoScan);
         if (auto) main.post(autoScan);
     }
@@ -326,7 +348,6 @@ public class OverlayService extends Service {
         JSONObject o = new JSONObject();
         try {
             o.put("tf", forcedTf);
-            o.put("strategy", strategy);
             o.put("view", view);
             if (news != null) o.put("news", news.booleanValue());
             if (crop != null) o.put("crop", crop);
@@ -357,6 +378,9 @@ public class OverlayService extends Service {
                 JSONObject e = events.getJSONObject(i);
                 alert(e.getString("title"), e.getString("body"));
             }
+            watching = r.optInt("watching", watching);
+            bubbleText();
+            checkBlind(r);
             // In auto mode stay out of the way unless there is a setup.
             if (auto && verdict.equals("WAIT")) return;
 
@@ -374,8 +398,19 @@ public class OverlayService extends Service {
         }
     }
 
+    /** Tracked entries are only checked while the right chart is on screen: say so if it is not. */
+    private void checkBlind(JSONObject r) {
+        boolean blind = r.has("mismatch") || !r.optBoolean("priced", false);
+        if (!auto || watching == 0 || !blind) { blindScans = 0; return; }
+        if (++blindScans == 4)
+            alert("T58 cannot see your chart", "Alerts are paused. Put your " + r.optString("instrument", "") + " chart back on screen with the price axis showing.");
+    }
+
+    private static final String ACCENT = "#5ad1ff", UP = "#34d6a0", DOWN = "#ff6b81", AMBER = "#ffcb6b",
+            TEXT = "#eaf0ff", MUTE = "#8e9cc0", SURFACE = "#12ffffff", EDGE = "#2c8ca5ff";
+
     private static String colorFor(String verdict) {
-        return verdict.equals("LONG") ? "#34d399" : verdict.equals("SHORT") ? "#ff5d73" : "#27d3ff";
+        return verdict.equals("LONG") ? UP : verdict.equals("SHORT") ? DOWN : ACCENT;
     }
 
     private WindowManager.LayoutParams fullScreen(int flags) {
@@ -395,7 +430,7 @@ public class OverlayService extends Service {
         return t;
     }
 
-    private void rescan() { clear(); main.postDelayed(this::scan, 120); }
+    private void rescan() { picker = ""; clear(); main.postDelayed(this::scan, 120); }
 
     private void startMotionWatch() {
         main.removeCallbacks(motion);
@@ -487,104 +522,94 @@ public class OverlayService extends Service {
         return g;
     }
 
-    private void js(String call, boolean thenRescan) {
+    /** Run a command in the engine, show what it says, then optionally read the chart again. */
+    private void js(String call, boolean thenRescan) { js(call, thenRescan, null); }
+
+    private void js(String call, boolean thenRescan, Runnable then) {
         engine.evaluateJavascript(call, v -> {
-            Toast.makeText(this, v == null ? "" : v.replace("\"", ""), Toast.LENGTH_SHORT).show();
+            if (v != null && !v.equals("null")) Toast.makeText(this, v.replace("\"", ""), Toast.LENGTH_SHORT).show();
+            if (then != null) then.run();
             if (thenRescan) rescan();
         });
+    }
+
+    /** Arm an alert, start auto watch (price is only checked while T58 can see the chart) and redraw. */
+    private void arm(String call) {
+        engine.evaluateJavascript(call, v -> {
+            String said = v == null ? "" : v.replace("\"", "");
+            Toast.makeText(this, said, Toast.LENGTH_SHORT).show();
+            if (!said.startsWith("Watching")) return;
+            if (!auto) toggleAuto(); else rescan();
+        });
+    }
+
+    private void redrawPanel() {
+        if (panel != null) { windows.removeView(panel); panel = null; }
+        showPanel();
+    }
+
+    private void open(String name) {
+        picker = picker.equals(name) ? "" : name;
+        collapsed = false;
+        redrawPanel();
     }
 
     private void showPanel() {
         JSONObject r = lastResult;
         if (r == null) return;
         String verdict = r.optString("verdict", "WAIT");
+        JSONObject bad = r.optJSONObject("mismatch");
+        String tone = bad != null ? AMBER : colorFor(verdict);
+
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(12), dp(8), dp(12), dp(10));
-        panel.setBackground(shape("#f80a1028", colorFor(verdict), 18));
+        panel.setPadding(dp(14), dp(6), dp(14), dp(12));
+        GradientDrawable card = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#fc111a36"), Color.parseColor("#fc060912")});
+        card.setCornerRadius(dp(22));
+        card.setStroke(dp(1), Color.parseColor("#66" + tone.substring(1)));
+        panel.setBackground(card);
 
         LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = label(verdict + (r.isNull("grade") ? "" : " " + r.optString("grade")), 22, colorFor(verdict));
+        head.setOrientation(LinearLayout.VERTICAL);
+        View grip = new View(this);
+        grip.setBackground(fill("#33ffffff", 3));
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(dp(36), dp(4));
+        gp.gravity = Gravity.CENTER_HORIZONTAL;
+        gp.bottomMargin = dp(6);
+        head.addView(grip, gp);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label(bad != null ? "PAUSED" : verdict + (r.isNull("grade") || !r.has("grade") ? "" : " " + r.optString("grade")), 24, bad != null ? AMBER : verdict.equals("WAIT") ? AMBER : tone);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(title);
-        TextView sub = label((r.has("instrument") ? "  " + r.optString("instrument") + " M" + r.optString("tf") + " · " + r.optString("strategy") : ""), 12, "#93a3c4");
-        sub.setSingleLine(true);
-        head.addView(sub, new LinearLayout.LayoutParams(0, -2, 1));
-        head.addView(chip(collapsed ? "▲" : "▼", () -> { collapsed = !collapsed; windows.removeView(panel); panel = null; showPanel(); }));
-        head.addView(chip("✕", this::clear));
+        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        String inst = r.optString("instrument", "");
+        if (!inst.isEmpty()) top.addView(pill(inst + " ▾", picker.equals("instrument"), () -> open("instrument")));
+        top.addView(pill(collapsed ? "▲" : "▼", false, () -> { collapsed = !collapsed; picker = ""; redrawPanel(); }));
+        top.addView(pill("✕", false, () -> { picker = ""; clear(); }));
+        head.addView(top);
+        if (r.has("strategy")) {
+            TextView sub = label("M" + r.optString("tf") + "  ·  " + r.optString("strategy"), 12, MUTE);
+            sub.setSingleLine(true);
+            head.addView(sub);
+        }
         panel.addView(head);
 
-        JSONObject t = r.optJSONObject("ticket");
-        JSONObject orb = r.optJSONObject("orb");
-        if (t != null) {
-            LinearLayout prices = new LinearLayout(this);
-            prices.addView(price("ENTRY", t.optString("entry"), "#ffffff"));
-            prices.addView(price("STOP", t.optString("sl"), "#ff5d73"));
-            prices.addView(price("TARGET", t.optString("tp"), "#34d399"));
-            panel.addView(prices);
-        } else if (orb != null) {
-            LinearLayout prices = new LinearLayout(this);
-            prices.addView(price("BUY ABOVE", orb.optString("high"), "#34d399"));
-            prices.addView(price("SELL BELOW", orb.optString("low"), "#ff5d73"));
-            panel.addView(prices);
-        }
-
-        if (!collapsed) {
-            if (t != null) panel.addView(label(t.optString("size") + " · risk $" + t.optInt("risk") + " · 1:" + t.optString("rr")
-                    + " · last " + r.optString("lastPrice") + (r.optBoolean("manual") ? " (your price taps)" : ""), 12, "#93a3c4"));
-            panel.addView(label(r.optString("reason"), 13, "#eef3ff"));
-            if (!r.isNull("change") && !r.optString("change").isEmpty())
-                panel.addView(label("↺ " + r.optString("change"), 13, "#ffc861"));
-            JSONObject mem = r.optJSONObject("memory");
-            if (mem != null) {
-                String note = mem.optString("note");
-                if (!note.isEmpty()) panel.addView(label(note, 12, "#27d3ff"));
-                else if (!"screen".equals(mem.optString("mode")))
-                    panel.addView(label(mem.optInt("onScreen") + " candles on screen · " + mem.optInt("candles") + " remembered, so zoom and scroll keep the same read", 11, "#93a3c4"));
-            }
-            JSONObject tr = r.optJSONObject("tracking");
-            if (tr != null) panel.addView(label("🔔 " + ("open".equals(tr.optString("stage")) ? "In trade: watching stop and target" : "Watching entry " + tr.optString("entry"))
-                    + (auto ? "" : ". Turn on auto watch (long-press the bubble) so price keeps being checked."), 12, "#34d399"));
-            if (!r.isNull("stop") && !r.optString("stop").isEmpty()) panel.addView(label(r.optString("stop"), 13, "#ff5d73"));
-            if (r.has("priced") && !r.optBoolean("priced"))
-                panel.addView(label("Price labels not readable. Show the price axis, or tap Prices.", 13, "#27d3ff"));
-        }
-
-        LinearLayout row = new LinearLayout(this);
-        String current = r.optString("tf");
-        for (String tf : new String[]{"1", "3", "5", "15", "30", "240"}) {
-            TextView c = chip(tf.equals("240") ? "H4" : "M" + tf, () -> { forcedTf = tf; rescan(); });
-            if (tf.equals(current)) c.setBackground(shape("#10294a", "#27d3ff", 10));
-            row.addView(c);
-        }
-        row.addView(chip("Strategy", () -> {
-            JSONArray ids = r.optJSONArray("strategies");
-            if (ids == null) return;
-            for (int i = 0; i < ids.length(); i++)
-                if (ids.optString(i).equals(r.optString("strategyId"))) strategy = ids.optString((i + 1) % ids.length());
-            rescan();
-        }));
-        boolean clearNews = r.optBoolean("newsClear");
-        row.addView(chip(clearNews ? "News ✓" : "News clear?", () -> { news = !clearNews; rescan(); }));
-        boolean full = "full".equals(r.optString("view"));
-        row.addView(chip(full ? "Strategy view" : "All layers", () -> { view = full ? "clean" : "full"; rescan(); }));
-        row.addView(chip("Area", this::pickArea));
-        row.addView(chip("Prices", this::pickPrices));
-        if (t != null) row.addView(chip("🔔 Alert at entry", () -> engine.evaluateJavascript("armEntry()", v -> {
-            Toast.makeText(this, v == null ? "" : v.replace("\"", ""), Toast.LENGTH_SHORT).show();
-            if (!auto && v != null && v.contains("Watching")) toggleAuto(); // price is only checked while T58 can see the chart
-        })));
-        if (r.optJSONObject("tracking") != null) row.addView(chip("Stop alert", () -> js("untrack()", false)));
-        if (t != null) row.addView(chip("Log trade", () -> engine.evaluateJavascript("logTrade()",
-                v -> Toast.makeText(this, v.replace("\"", ""), Toast.LENGTH_SHORT).show())));
-        boolean followOn = r.optBoolean("follow", true);
-        row.addView(chip(followOn ? "Follow chart ✓" : "Follow chart", () -> js("setFollow(" + !followOn + ")", true)));
-        row.addView(chip("Fresh read", () -> js("forget()", true)));
-        HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.addView(row);
-        panel.addView(scroll);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        if (picker.equals("instrument")) instrumentList(body, r);
+        else if (picker.equals("strategy")) strategyList(body, r);
+        else if (picker.equals("tracking")) trackingList(body, r);
+        else summary(body, r, bad);
+        // never taller than a bit over half the screen: the chart stays visible and the rest scrolls
+        final int most = (int) (height * 0.46);
+        ScrollView inner = new ScrollView(this) {
+            @Override
+            protected void onMeasure(int w, int h) { super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST)); }
+        };
+        inner.setVerticalScrollBarEnabled(false);
+        inner.addView(body);
+        panel.addView(inner);
 
         WindowManager.LayoutParams p = params(Math.min(width - dp(16), dp(520)), -2, 0);
         p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
@@ -606,32 +631,241 @@ public class OverlayService extends Service {
         windows.addView(panel, p);
     }
 
+    private void summary(LinearLayout body, JSONObject r, JSONObject bad) {
+        JSONObject t = r.optJSONObject("ticket");
+        JSONObject orb = r.optJSONObject("orb");
+        if (t != null) {
+            LinearLayout prices = new LinearLayout(this);
+            prices.addView(price("ENTRY", t.optString("entry"), TEXT));
+            prices.addView(price("STOP", t.optString("sl"), DOWN));
+            prices.addView(price("TARGET", t.optString("tp"), UP));
+            body.addView(prices);
+        } else if (orb != null) {
+            LinearLayout prices = new LinearLayout(this);
+            prices.addView(price("BUY ABOVE", orb.optString("high"), UP));
+            prices.addView(price("SELL BELOW", orb.optString("low"), DOWN));
+            body.addView(prices);
+        }
+
+        if (bad != null) {
+            body.addView(note(r.optString("reason"), AMBER));
+            String suggest = bad.optString("suggest");
+            if (!suggest.isEmpty()) body.addView(action("Switch to " + suggest, true,
+                    () -> js("setInstrument(" + JSONObject.quote(suggest) + ")", true)));
+            body.addView(action("This really is " + r.optString("instrument"), false,
+                    () -> js("acceptInstrument(" + bad.optDouble("price") + ")", true)));
+        } else if (t != null) {
+            body.addView(action("🔔  Alert me at entry " + t.optString("entry"), true, () -> arm("armEntry()")));
+        } else if (r.optBoolean("breakout")) {
+            body.addView(action("🔔  Alert me on the breakout", true, () -> arm("armBreakout()")));
+        }
+        JSONArray setups = r.optJSONArray("setups");
+        if (setups != null && setups.length() > 0) {
+            StringBuilder also = new StringBuilder("Also on this chart: ");
+            for (int i = 0; i < setups.length(); i++) {
+                JSONObject x = setups.optJSONObject(i);
+                also.append(i > 0 ? ", " : "").append(x.optString("name")).append(x.optInt("dir") == 1 ? " long" : " short")
+                        .append("WAIT".equals(x.optString("verdict")) ? " (on watch)" : "");
+            }
+            body.addView(note(also.toString(), ACCENT));
+            body.addView(action("Alert me on all of them", false, () -> arm("armAll()")));
+        }
+
+        if (!collapsed) {
+            if (t != null) body.addView(line(t.optString("size") + " · risk $" + t.optInt("risk") + " · 1:" + t.optString("rr")
+                    + " · last " + r.optString("lastPrice") + (r.optBoolean("manual") ? " (your price taps)" : ""), 12, MUTE));
+            if (bad == null) body.addView(line(r.optString("reason"), 13, TEXT));
+            if (!r.isNull("change") && !r.optString("change").isEmpty()) body.addView(line("↺ " + r.optString("change"), 13, AMBER));
+            JSONObject mem = r.optJSONObject("memory");
+            if (mem != null) {
+                String n = mem.optString("note");
+                if (!n.isEmpty()) body.addView(line(n, 12, ACCENT));
+                else if (!"screen".equals(mem.optString("mode")))
+                    body.addView(line(mem.optInt("onScreen") + " candles on screen · " + mem.optInt("candles") + " remembered", 11, MUTE));
+            }
+            if (!r.isNull("stop") && !r.optString("stop").isEmpty()) body.addView(line(r.optString("stop"), 13, DOWN));
+            if (bad == null && r.has("priced") && !r.optBoolean("priced"))
+                body.addView(line("Price labels not readable. Show the price axis, or tap Prices.", 13, ACCENT));
+        }
+
+        int count = r.optInt("watching");
+        if (count > 0) body.addView(action("Tracking " + count + (count == 1 ? " alert" : " alerts") + (auto ? "" : " · auto watch is OFF") + "  ›",
+                false, () -> open("tracking")));
+
+        LinearLayout frames = new LinearLayout(this);
+        frames.setPadding(dp(3), dp(3), dp(3), dp(3));
+        frames.setBackground(shape(SURFACE, EDGE, 13));
+        String current = r.optString("tf");
+        for (String tf : new String[]{"1", "3", "5", "15", "30", "240"}) {
+            TextView c = label(tf.equals("240") ? "H4" : "M" + tf, 13, tf.equals(current) ? TEXT : MUTE);
+            c.setGravity(Gravity.CENTER);
+            c.setPadding(0, dp(9), 0, dp(9));
+            if (tf.equals(current)) c.setBackground(shape("#2e5ad1ff", "#805ad1ff", 10));
+            c.setOnClickListener(v -> { forcedTf = tf; rescan(); });
+            frames.addView(c, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2);
+        fp.topMargin = dp(10);
+        body.addView(frames, fp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.addView(pill("Strategies", false, () -> open("strategy")));
+        boolean clearNews = r.optBoolean("newsClear");
+        row.addView(pill(clearNews ? "News ✓" : "News clear?", clearNews, () -> { news = !clearNews; rescan(); }));
+        boolean full = "full".equals(r.optString("view"));
+        row.addView(pill("All layers", full, () -> { view = full ? "clean" : "full"; rescan(); }));
+        row.addView(pill("Area", false, this::pickArea));
+        row.addView(pill("Prices", false, this::pickPrices));
+        if (t != null) row.addView(pill("Log trade", false, () -> js("logTrade()", false)));
+        row.addView(pill("Test alert", false, () -> js("testAlert()", false, () -> alert("T58 test alert", "Entry alerts will look like this."))));
+        boolean followOn = r.optBoolean("follow", true);
+        row.addView(pill("Follow chart", followOn, () -> js("setFollow(" + !followOn + ")", true)));
+        row.addView(pill("Fresh read", false, () -> js("forget()", true)));
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(row);
+        body.addView(scroll);
+    }
+
+    private void instrumentList(LinearLayout body, JSONObject r) {
+        body.addView(line("Which market is on your chart?", 13, MUTE));
+        JSONArray all = r.optJSONArray("instruments");
+        LinearLayout row = null;
+        for (int i = 0; all != null && i < all.length(); i++) {
+            if (i % 4 == 0) { row = new LinearLayout(this); body.addView(row); }
+            String id = all.optString(i);
+            TextView c = pill(id, id.equals(r.optString("instrument")), () -> js("setInstrument(" + JSONObject.quote(id) + ")", true));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1);
+            lp.setMargins(dp(2), dp(6), dp(2), 0);
+            row.addView(c, lp);
+        }
+        for (int k = all == null ? 0 : all.length(); row != null && k % 4 != 0; k++) row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+    }
+
+    private void strategyList(LinearLayout body, JSONObject r) {
+        body.addView(line("Tap a name to show it. Turn on 🔔 to be alerted on it as well.", 13, MUTE));
+        JSONArray all = r.optJSONArray("allStrategies");
+        for (int i = 0; all != null && i < all.length(); i++) {
+            JSONObject s = all.optJSONObject(i);
+            String id = s.optString("id");
+            boolean on = s.optBoolean("on"), watch = s.optBoolean("watch");
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = pill(s.optString("name"), on, () -> js("useStrategy(" + JSONObject.quote(id) + ")", true));
+            name.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, dp(46), 1);
+            np.setMargins(0, dp(6), dp(6), 0);
+            row.addView(name, np);
+            TextView bell = pill(on ? "Showing" : watch ? "🔔 On" : "🔔 Off", on || watch, () -> {
+                if (on) return;
+                // stay in this list: change the setting, then update the row
+                js("toggleWatch(" + JSONObject.quote(id) + ")", false, () -> {
+                    try { s.put("watch", !watch); } catch (Exception ignored) { }
+                    redrawPanel();
+                });
+            });
+            row.addView(bell, new LinearLayout.LayoutParams(dp(92), dp(46)));
+            ((LinearLayout.LayoutParams) bell.getLayoutParams()).topMargin = dp(6);
+            body.addView(row);
+        }
+        body.addView(action("Done", true, this::rescan));
+    }
+
+    private void trackingList(LinearLayout body, JSONObject r) {
+        body.addView(line("Alerts go to: " + r.optString("channels"), 12, MUTE));
+        JSONArray all = r.optJSONArray("watches");
+        for (int i = 0; all != null && i < all.length(); i++) {
+            JSONObject w = all.optJSONObject(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(6), dp(4), dp(10));
+            row.setBackground(shape(SURFACE, EDGE, 12));
+            row.addView(label(w.optString("text") + (w.optBoolean("open") ? "\nIn trade" : "\nWaiting for entry"), 13, TEXT), new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(pill("✕", false, () -> js("untrack(" + JSONObject.quote(w.optString("id")) + ")", true)));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(6);
+            body.addView(row, lp);
+        }
+        body.addView(action("Stop all alerts", false, () -> js("untrack('')", true)));
+        body.addView(action("Back", false, () -> open("tracking")));
+    }
+
     private int panelY = 0;
+
+    private GradientDrawable fill(String color, int radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor(color));
+        g.setCornerRadius(dp(radius));
+        return g;
+    }
 
     private View price(String name, String value, String color) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(4), dp(6), dp(4), dp(6));
-        box.setBackground(shape("#131b38", "#23305a", 10));
-        box.addView(label(name, 10, "#93a3c4"));
+        box.setPadding(dp(4), dp(7), dp(4), dp(7));
+        box.setBackground(shape(SURFACE, EDGE, 12));
+        TextView n = label(name, 9, MUTE);
+        n.setLetterSpacing(0.14f);
+        box.addView(n);
         TextView v = label(value, 18, color);
-        v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
         box.addView(v);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        lp.setMargins(dp(2), dp(6), dp(2), dp(4));
+        lp.setMargins(dp(2), dp(8), dp(2), dp(2));
         box.setLayoutParams(lp);
         return box;
     }
 
-    private TextView chip(String text, Runnable action) {
-        TextView t = label(text, 14, "#eef3ff");
-        t.setPadding(dp(13), dp(10), dp(13), dp(10));
-        t.setMinWidth(dp(44));
+    private TextView line(String text, int size, String color) {
+        TextView t = label(text, size, color);
+        t.setPadding(0, dp(6), 0, 0);
+        return t;
+    }
+
+    private TextView note(String text, String color) {
+        TextView t = label(text, 13, color);
+        t.setPadding(dp(12), dp(8), dp(12), dp(8));
+        t.setBackground(shape("#14" + color.substring(1), "#55" + color.substring(1), 12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    /** Full-width button: gradient for the main thing to do, quiet for the rest. */
+    private TextView action(String text, boolean primary, Runnable run) {
+        TextView t = label(text, 15, primary ? "#030716" : TEXT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setGravity(Gravity.CENTER);
-        t.setBackground(shape("#131b38", "#23305a", 10));
+        t.setPadding(dp(12), dp(13), dp(12), dp(13));
+        if (primary) {
+            GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#5ad1ff"), Color.parseColor("#6f86ff"), Color.parseColor("#a78bfa")});
+            g.setCornerRadius(dp(14));
+            t.setBackground(g);
+        } else t.setBackground(shape(SURFACE, EDGE, 14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        t.setLayoutParams(lp);
+        t.setOnClickListener(v -> run.run());
+        return t;
+    }
+
+    private TextView pill(String text, boolean on, Runnable run) {
+        TextView t = chip(text, run);
+        if (on) t.setBackground(shape("#2e5ad1ff", "#805ad1ff", 12));
+        return t;
+    }
+
+    private TextView chip(String text, Runnable action) {
+        TextView t = label(text, 14, TEXT);
+        t.setPadding(dp(13), dp(9), dp(13), dp(9));
+        t.setMinWidth(dp(42));
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(shape(SURFACE, EDGE, 12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMargins(0, dp(6), dp(6), 0);
+        lp.setMargins(0, dp(8), dp(6), 0);
         t.setLayoutParams(lp);
         t.setOnClickListener(v -> action.run());
         return t;
@@ -674,7 +908,7 @@ public class OverlayService extends Service {
                 c.drawText("Leave the price labels outside. Tap to cancel.", getWidth() / 2f, dp(104), paint);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(dp(2));
-                paint.setColor(Color.parseColor("#27d3ff"));
+                paint.setColor(Color.parseColor("#5ad1ff"));
                 c.drawRect(Math.min(x0, x1) - at[0], Math.min(y0, y1) - at[1], Math.max(x0, x1) - at[0], Math.max(y0, y1) - at[1], paint);
             }
 
@@ -703,7 +937,7 @@ public class OverlayService extends Service {
         final FrameLayout root = new FrameLayout(this);
         final JSONArray points = new JSONArray();
         final TextView hint = label("Tap a price line on the chart", 15, "#ffffff");
-        hint.setBackground(shape("#f20a1028", "#27d3ff", 12));
+        hint.setBackground(shape("#f20a1021", "#5ad1ff", 12));
         hint.setPadding(dp(14), dp(10), dp(14), dp(10));
         root.addView(hint, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         ((FrameLayout.LayoutParams) hint.getLayoutParams()).topMargin = dp(48);
@@ -720,7 +954,7 @@ public class OverlayService extends Service {
         final LinearLayout pad = new LinearLayout(this);
         pad.setOrientation(LinearLayout.VERTICAL);
         pad.setPadding(dp(14), dp(12), dp(14), dp(12));
-        pad.setBackground(shape("#fa0a1028", "#23305a", 18));
+        pad.setBackground(shape("#fa0a1021", "#23305a", 18));
         pad.setClickable(true);
         final TextView shown = label("Price at that line", 24, "#ffffff");
         shown.setGravity(Gravity.CENTER);
@@ -772,6 +1006,7 @@ public class OverlayService extends Service {
     @Override
     public void onDestroy() {
         auto = false;
+        running = false;
         main.removeCallbacksAndMessages(null);
         if (windows != null) {
             closeEditor();
