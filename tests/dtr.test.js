@@ -104,5 +104,5 @@ assert.strictEqual(one.E.dtr.phaseSource, 'you'); assert.ok(!/est\./.test(one.E.
 const d = S.get(); d.trade = { inst: 'MES', dir: 1, entry: 112, stop: 108, target: 120, beAt: 116, at: t0, stage: 'open' };
 const price = Object.assign(v => v.toFixed(2), { num: v => v, fmt: p => p.toFixed(2) });
 const ev = T.alerts.check(d, { E: { verdict: 'WAIT' }, inst: 'MES', price, bars: [{ t: t0 + 60e3, o: 113, h: 116.5, l: 113, c: 116 }], now: t0 + 120e3 });
-assert.ok(/halfway/.test(ev[0].title)); assert.strictEqual(d.trade.stop, 112);
+assert.ok(/halfway/.test(ev[0].title)); assert.strictEqual(d.watches[0].stop, 112);
 console.log('DTR tests passed');

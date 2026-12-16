@@ -68,7 +68,7 @@ assert.strictEqual(ev.length, 1); assert.ok(/Entry 100.00 · SL 95.00 · TP 110.
 assert.strictEqual(T.alerts.check(d, { E: setup, inst: 'MES', price: P, bars: bar(102, 6), now: t0 + 360e3 }).length, 0);  // same setup, no repeat
 assert.ok(/entry reached/.test(T.alerts.check(d, { E: wait, inst: 'MES', price: P, bars: bar(99.75, 7), now: t0 + 420e3 })[0].title));
 assert.ok(/TARGET hit/.test(T.alerts.check(d, { E: wait, inst: 'MES', price: P, bars: bar(110.25, 8), now: t0 + 480e3 })[0].title));
-assert.strictEqual(d.trade, null);
+assert.strictEqual(T.alerts.live(d).length, 0);
 
 /* ---------- daily guardrail ---------- */
 d.journal = [{ at: Date.now(), result: 'loss', rr: 3 }, { at: Date.now(), result: 'loss', rr: 3 }];
