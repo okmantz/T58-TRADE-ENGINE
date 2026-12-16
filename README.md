@@ -27,23 +27,15 @@ Best results: candlestick chart, 60–120 candles, gridlines on, crosshair off, 
 3. Open T58 Engine → **Start floating scanner** → allow overlay, notifications and screen capture.
 4. Open your chart in any app. Tap the bubble to scan, tap again to clear. Long-press for auto watch.
 
-| Panel button | Does |
+| Panel control | Does |
 |---|---|
-| M1 / M5 / M15 | Rescan as that timeframe |
-| Strategy | Switch to the next strategy |
-| News clear? | Confirm there is no red-folder news |
-| All layers / Strategy view | Everything you switched on, or just the active strategy's indicator |
-| Area | Drag a box around the candles (do this once per chart app) |
-| Prices | Type two price levels if the axis cannot be read |
-| Log trade | Save the plan to the APK's journal |
-| 🔔 Alert at entry | Arm an alert at the plan's entry and turn on auto watch |
-| Stop alert | Remove that alert |
-| Follow chart | Hide the drawing while the chart moves and redraw it about a second after it stops (T58's own panel and bubble are ignored) |
-| Fresh read | Forget the remembered candles for this chart and start again |
-
-Drag the panel by its top row. ▼ shrinks it to the prices only.
-
-The APK has its own settings, alerts and journal, separate from the website: set strategy settings and email inside the app. Each build is signed with a new debug key, so uninstall the old one before installing a newer one (this clears the app's data). Some apps block screen capture and will scan as blank. Android may end screen capture when the phone locks; T58 notifies you when it does.
+| **MES ▾** (top) | Change the instrument to match your chart |
+| 🔔 Alert me at entry / on the breakout | Track it and turn on auto watch |
+| Tracking N alerts | See every tracked setup, remove one or all |
+| Strategies | Pick the one on screen; turn on 🔔 for any others you want alerts from |
+| M1 … H4 | Rescan as that timeframe |
+| News clear? / All layers / Area / Prices | As before |
+| Test alert | Send a test to your phone (and push / email if on) |
 
 ## Each strategy draws its own indicator
 The **Strategy view** (the default) draws what the active strategy reads, and **All layers** adds every layer you switched on.
@@ -69,19 +61,38 @@ Earlier versions analysed only the candles on screen, so zooming in or out chang
 - Memory needs a readable price scale. Without one the app falls back to on-screen candles and says so.
 
 ## Alerts
-| Alert | Where it works |
-|---|---|
-| New setup, entry reached, stop hit, target hit, your price levels | Android overlay (auto watch) or desktop live watch, while the chart is on screen. Every candle since the last scan is checked, so a touch between scans is still caught |
-| Push notifications to your phone | In the app: **Alerts → Push to your phone** (free ntfy app, no account). Every alert above is also sent as a push |
-| Entry, stop and target with the phone locked | TradingView: `tradingview/t58_levels_alerts.pine` (Alerts → Copy levels script, fill in your levels, then add an alert with "Any alert() function call") |
-| ORB signal, stop, target with the phone locked | TradingView: `tradingview/t58_orb_alerts.pine` (setup steps in the file) |
-| Email | In the app: **Alerts → Email alerts from T58** (5 steps, the script is copied with your token already in it). Phone locked: TradingView steps on the same screen |
+Any number of setups can be tracked at once, one card per strategy and instrument. You are told when price nears the entry, reaches it, hits stop or target, or leaves without you. Prices are only compared within the same instrument: if the chart on screen does not look like the selected market, alerts pause and the panel asks you to switch.
 
-Screen-based alerts are only as fresh as the last scan (every 10 seconds at fastest) and can miss a fast wick. Keep a real stop order with your broker.
+| Where | How |
+|---|---|
+| Phone notification | Android scanner on auto watch (or live watch on a computer), **chart on screen** |
+| ntfy push and email | Same, set up under **Alerts** |
+| Phone locked or another app open | TradingView: `tradingview/t58_watchlist_alerts.pine`. **Alerts → Copy my watchlist**, paste it into the script's settings, create one alert per chart |
+
+**T58 cannot check prices it cannot see.** Use the TradingView watchlist (or `t58_orb_alerts.pine`) whenever you will not be looking at the chart, and keep a real stop order with your broker.
 
 ## Strategies
 - **M15 Pro Trend Intraday**, **Session Sweep Reversal**, **EMA Trend Pullback**, plus your own.
-- **Classic ORB**: first break of the opening range (default 09:30–09:45 ET) until 11:30. Entry on a candle close outside, stop on the other side of the range, target 2R. Range length, entry, stop and target are adjustable under Strategies. It waits if price has run more than 0.5R past the entry, or the stop or target has already traded.
+- **MS-LSD Confirmation** (experimental): bias, internal liquidity swept, unmitigated zone that broke structure, lower-timeframe CHoCH, 1:3.
+- **Classic ORB**: first break of the opening range until 11:30 ET. With **Auto** on: ES/MES 15 min and 1.5R; NQ, gold, RTY, YM 30 min and 2R; crude 09:00, 30 min. The stop must fit your risk per trade, a close has to clear the range by a little, and candle direction, weekday, volume, EMA and RSI raise the grade. Optional second-break entry.
+
+Zone strategies now skip zones that were already revisited after price left them. Session tags add Frank sweep (01:00–02:00 ET) and lull sweep (05:00–07:00 ET); those hours are defaults, not from your playbook.
+
+## What the research says (read before trading ORB)
+- [tradingstats.net](https://tradingstats.net): on ES/NQ, 30-minute ranges break on both sides less often than 15-minute; Wednesday is the worst day.
+- Zarattini, Barbon and Aziz (2024), US stocks: the plain 5-minute ORB was weak; a relative-volume filter did the work. Stocks, not futures.
+- Longer after-cost studies on ES/NQ (for example tradingedgejournal.com) mostly find **no ORB variant that survives costs reliably**.
+
+### Our own check
+The engine replayed on TradingView futures candles (Aug–Dec 2026, 15-minute bars, costs included). R = multiples of the risk on a trade.
+
+| ORB | Old settings | New settings |
+|---|---|---|
+| MES | 113 trades, −7.2R | 100 trades, −4.8R |
+| MNQ | 74 trades, −1.9R | 4 trades, +0.3R (most ranges exceed $250 risk) |
+| MGC | 107 trades, −5.8R | 45 trades, −8.7R (91 trades, −0.8R without the risk limit) |
+
+M15 Pro (5-minute bars, 14–24 trades) lost in both versions. MS-LSD lost on MES and MNQ and gained on MGC (11–21 trades). The replay is simplified (no news filter, approximate M15 bias) and the samples are too small to prove anything either way. **Nothing here has a demonstrated edge. Forward-test on paper or sim first.**
 
 ## DTR Method
 Pick **DTR Method** under Strategies. Set the macro direction and news (your call), then take **one M3 screenshot** showing about 3 hours or more (60+ candles; 120 is better). T58 builds the M30 body-midpoint areas from that chart's own candles, estimates the H4 phase from the last 4 hours, finds the M3 displacement and waits for the 0.50 retrace with a closed confirmation candle. You can override the H4 phase or add extra midpoints under Advanced. The H4 phase is an estimate because an M3 chart cannot contain real H4 candles. M30 levels need a readable price scale. DTR alerts work only while T58 is watching the chart; there is no DTR TradingView script.
@@ -97,7 +108,7 @@ The **Library** tab holds the DTR, MS-LSD and M15 PDFs (in `resources/`, public 
 - Very small axis text (desktop charts around 11px) may not be readable; use Set prices.
 - History is built from what you have scanned: 200 EMA needs 200+ candles in memory; previous-day levels need 2+ days. Scroll back once to fill the memory faster.
 - The Android drawing does not move frame by frame with your finger. It hides while the chart moves and redraws when it stops.
-- Android stops screen capture when the phone locks. Use the TradingView levels script for alerts while locked.
+- Android stops screen capture when the phone locks. Use the TradingView watchlist script for alerts while locked.
 - Line charts (the default Google Finance view) have no candles and cannot be read.
 - No automatic news feed: add news days in Profile and tap "News is clear".
 - Volume profile works with CSV import only.
@@ -114,7 +125,7 @@ The **Library** tab holds the DTR, MS-LSD and M15 PDFs (in `resources/`, public 
 
 The lookback numbers, stop buffer (0.15 ATR, minimum stop 0.5 ATR) and target choice are engineering defaults that the playbook does not define. Change them in `js/strategy.js`.
 
-The structure engine ports your Pine script. The session-named setups (lull and Frank sweeps) are not all detected individually.
+The structure engine ports your Pine script. Lull and Frank sweeps are tagged by the time of the sweep.
 
 ## Tests
 `node tests/engine.test.js && node tests/dtr.test.js && node tests/history.test.js && node tests/alerts.test.js && node tests/studies.test.js`

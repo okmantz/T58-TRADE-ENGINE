@@ -151,3 +151,17 @@ button.pill{min-height:34px;padding:4px 12px;border-radius:99px;font-size:12px;m
 @media (max-width:360px){.lvl b{font-size:23px}.verdict b{font-size:38px}.plan b{font-size:13px}nav button{font-size:9.5px}}
 @media (min-width:721px){body{padding-bottom:120px}.card{padding:22px}}
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+/* ---------- scanner card, tracking list ---------- */
+.scanner{display:flex;align-items:center;gap:14px;padding:16px 16px 16px 18px;border:1px solid transparent;background:linear-gradient(120deg,#0d1533,#0a1021 60%) padding-box,var(--grad) border-box}
+.scanner .grow{flex:1;min-width:0}.scanner b{display:block;font-size:16px;letter-spacing:-.01em}.scanner small{display:block;color:var(--mute);font-size:12.5px;line-height:1.4}
+.scanner button{flex:0 0 auto;min-width:84px;min-height:44px}
+.pulse{width:38px;height:38px;flex:0 0 38px;border-radius:50%;display:grid;place-items:center;background:rgba(90,209,255,.08);border:1px solid rgba(90,209,255,.3)}
+.pulse i{width:10px;height:10px;border-radius:50%;background:var(--faint)}
+.scanner.on .pulse{border-color:rgba(52,214,160,.5);background:rgba(52,214,160,.1)}
+.scanner.on .pulse i{background:var(--up);box-shadow:0 0 0 0 rgba(52,214,160,.6);animation:ping 1.8s infinite}
+@keyframes ping{to{box-shadow:0 0 0 14px rgba(52,214,160,0)}}
+.watch{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}.watch:last-of-type{border:0}
+.watch>div{flex:1;min-width:0}.watch small,.block{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
+button.watching{color:var(--accent);border-color:rgba(90,209,255,.5);background:rgba(90,209,255,.1)}
+input:disabled,select:disabled{opacity:.55}

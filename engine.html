@@ -4,8 +4,12 @@
 <script src="js/overlay.js"></script><script src="js/history.js"></script><script src="js/store.js"></script><script src="js/alerts.js"></script><script src="js/push.js"></script>
 <script>
 let last = null;
-function fail(reason) { Android.result(JSON.stringify({ verdict: 'WAIT', reason, shapes: [], events: [] })); }
-/* o: {tf, news, strategy, view, crop, cal:[{y,p},{y,p}], fresh} - everything optional */
+function fail(reason) {
+  let state = {};
+  try { state = panelState(T58.store.get() || T58.store.load()); } catch (e) { /* settings not readable yet */ }
+  Android.result(JSON.stringify({ ...state, verdict: 'WAIT', reason, shapes: [], events: [] }));
+}
+/* o: {tf, news, view, crop, cal:[{y,p},{y,p}], fresh} - everything optional */
 function scan(dataUrl, o) {
   const img = new Image();
   img.onload = () => {
@@ -13,7 +17,6 @@ function scan(dataUrl, o) {
       const S = T58.store; S.load();
       const d = S.get(), today = T58.ny(Date.now()).day;
       if (o.tf) d.profile.tf = o.tf;
-      if (o.strategy) d.strategyId = o.strategy;
       if (o.view) d.view = o.view;
       if (o.crop) d.crop = o.crop;
       if (o.news === true) d.newsOk = today;
@@ -31,29 +34,35 @@ function scan(dataUrl, o) {
         if (m > 0 && Number.isFinite(m)) { scale = { m, b: v[0].p - v[0].v * m, decimals: 2 }; manual = true; }
       }
       /* the candle memory keeps zoom and scroll from changing the analysis (js/history.js) */
-      const now = Date.now(), prep = T58.prepare(r.bars, { scale, tf: d.profile.tf, now, fresh: o.fresh });
-      const P = S.pricer(prep.scale), bars = prep.bars, { A, E } = T58.run(bars, { scale: prep.scale, now });
+      const now = Date.now(), inst = d.profile.instrument;
+      /* a chart of a different market must never set off (or be remembered as) this instrument */
+      const onScreen = scale ? +(scale.b + scale.m * r.bars[r.bars.length - 1].c).toFixed(2) : NaN, bad = S.mismatch(inst, onScreen, now);
+      d.lastScan = { inst, tf: d.profile.tf, price: onScreen }; S.save();
+      if (bad) return mismatched(bad);
+      const prep = T58.prepare(r.bars, { scale, tf: d.profile.tf, now, fresh: o.fresh });
+      const P = S.pricer(prep.scale), bars = prep.bars, { A, E, results } = T58.run(bars, { scale: prep.scale, now });
+      if (scale) S.rememberPrice(inst, onScreen, now);
       const sc = prep.screen, H = img.height;
       const x = T58.history.screenX(r.xs, r.pitch, prep.offset);
       const y = prep.mode === 'screen' || !sc ? (v) => H - v : (p) => H - (p - sc.b) / sc.m;
       const shapes = T58.overlay.build(A, E, d, { x, y, top: H * d.crop.t, left: img.width * d.crop.l, right: img.width * (1 - d.crop.r), unit: Math.min(img.width, H) / 420, price: P });
-      const events = d.alerts ? T58.alerts.check(d, { E, inst: d.profile.instrument, price: P, bars, now }) : [];
+      const events = d.alerts ? T58.alerts.check(d, { results, inst, price: P, bars, now }) : [];
       S.save();
-      if (d.email.on) for (const e of events) T58.alerts.email(d, e.title, e.body).catch(err => Android.note('Email not sent: ' + err.message));
-      if (d.push.on) for (const e of events) T58.push.send(d, e.title, e.body).catch(err => Android.note('Push not sent: ' + err.message));
+      deliver(d, events);
       let ticket = null;
       if (E.plan && P) { const p = E.plan, size = S.contracts(p, P.num);
         ticket = { entry: P(p.entry), sl: P(p.stop), tp: P(p.target), rr: p.rr.toFixed(1), size: size.qty + ' ' + d.profile.instrument, risk: Math.round(size.qty * size.per), dir: p.dir, watch: E.verdict === 'WAIT' }; }
-      last = { E, ticket, inst: d.profile.instrument, tf: d.profile.tf, strategy: S.strategy().name, P };
-      const t = S.today(Date.now()), tr = d.trade && d.trade.inst === d.profile.instrument ? d.trade : null;
-      Android.result(JSON.stringify({ verdict: E.verdict, grade: E.grade, tf: d.profile.tf, instrument: d.profile.instrument,
-        strategyId: S.strategy().id, strategy: S.strategy().name, strategies: S.strategies().map(s => s.id),
+      last = { E, results, ticket, inst, tf: d.profile.tf, strategy: S.strategy().name, P, close: P ? P.num(bars[bars.length - 1].c) : null };
+      const t = S.today(Date.now());
+      Android.result(JSON.stringify({ ...panelState(d), verdict: E.verdict, grade: E.grade, tf: d.profile.tf,
+        strategyId: S.strategy().id, strategy: S.strategy().name,
+        breakout: !!(E.orb && !E.plan && E.orb.levels),
+        setups: results.slice(1).filter(x => x.E.plan).map(x => ({ name: x.sname, verdict: x.E.verdict, dir: x.E.plan.dir })),
         passed: E.passed, total: E.total, reason: E.reason, shapes, ticket, events, view: d.view || 'clean',
         orb: E.orb && P && !E.plan ? { high: P(E.orb.high), low: P(E.orb.low) } : null,
         newsClear: d.newsOk === today, stop: t.stop, priced: !!P, manual, lastPrice: P ? P(bars[bars.length - 1].c) : null,
         change: E.change ? (E.change.from + ' → ' + E.change.to + '. ' + E.change.why) : null,
         memory: { mode: prep.mode, candles: bars.length, onScreen: r.bars.length, note: prep.note || '' },
-        tracking: tr ? { stage: tr.stage, entry: P ? P.fmt(tr.entry) : tr.entry, dir: tr.dir } : null,
         follow: d.follow !== false,
         interval: d.liveSeconds }));
     } catch (e) { fail('Could not analyze: ' + e.message); }
@@ -61,16 +70,77 @@ function scan(dataUrl, o) {
   img.onerror = () => fail('Could not read the screen capture');
   img.src = dataUrl;
 }
-/* "Alert at entry" on the overlay: track the plan on screen (entry, then stop / target) */
+function deliver(d, events) {
+  if (d.email.on) for (const e of events) T58.alerts.email(d, e.title, e.body).catch(err => Android.note('Email not sent: ' + err.message));
+  if (d.push.on) for (const e of events) T58.push.send(d, e.title, e.body).catch(err => Android.note('Push not sent: ' + err.message));
+}
+/* what the panel's pickers and tracking list need, whether or not the chart could be read */
+function panelState(d) {
+  const S = T58.store, live = T58.alerts.live(d);
+  return { instrument: d.profile.instrument, instruments: Object.keys(S.INSTRUMENTS),
+    allStrategies: S.strategies().map(s => ({ id: s.id, name: s.name, on: s.id === S.strategy().id, watch: (d.watchStrategies || []).includes(s.id) })),
+    watches: live.map(w => ({ id: w.id, text: `${w.inst} ${w.dir === 1 ? 'LONG' : 'SHORT'} ${w.entry}${w.sname ? ' · ' + w.sname : ''}`, open: w.stage === 'open' })),
+    watching: live.length, channels: `Phone notification${d.push.on ? ' + push' : ''}${d.email.on ? ' + email' : ''}` };
+}
+function mismatched(bad) {
+  const d = T58.store.get();
+  last = null;
+  Android.result(JSON.stringify({ ...panelState(d), verdict: 'WAIT', shapes: [], events: [], mismatch: bad,
+    reason: `Alerts paused: ${bad.why}. Pick the instrument that is on your chart.` }));
+}
+/* "Alert at entry" on the overlay: track one plan (entry, then stop / target). Others stay tracked. */
+function armPlan(d, x) {
+  const P = last.P;
+  T58.alerts.arm(d, { ...T58.alerts.watchFrom(last.inst, x, x.E.plan, P, last.close, { tf: last.tf }), manual: true });
+}
 function armEntry() {
   if (!last || !last.E.plan || !last.P) return 'No entry price to watch yet';
   T58.store.load();
-  const d = T58.store.get(), p = last.E.plan, P = last.P;
-  d.trade = { inst: last.inst, dir: p.dir, entry: P.num(p.entry), stop: P.num(p.stop), target: P.num(p.target), at: Date.now(), stage: 'pending', beAt: p.beAt == null ? null : P.num(p.beAt) };
-  d.alerts = true; T58.store.save();
-  return 'Watching ' + P(p.entry) + ' for entry';
+  const d = T58.store.get();
+  armPlan(d, last.results[0]); d.alerts = true; T58.store.save();
+  return 'Watching ' + last.P(last.E.plan.entry) + ' for entry';
 }
-function untrack() { T58.store.load(); const d = T58.store.get(); d.trade = null; T58.store.save(); return 'Stopped tracking'; }
+/* every watched strategy that has a plan right now */
+function armAll() {
+  if (!last || !last.P) return 'No entry price to watch yet';
+  T58.store.load();
+  const d = T58.store.get(), ready = last.results.filter(x => x.E.plan);
+  ready.forEach(x => armPlan(d, x)); d.alerts = true; T58.store.save();
+  return ready.length ? 'Watching ' + ready.length + ' setup' + (ready.length > 1 ? 's' : '') : 'No entry price to watch yet';
+}
+function armBreakout() {
+  const E = last && last.E, P = last && last.P;
+  if (!P || !E.orb || !E.orb.levels) return 'No opening range to watch yet';
+  T58.store.load();
+  const d = T58.store.get(), group = last.inst + '|orb|' + T58.tradeDay(Date.now());
+  for (const l of E.orb.levels) T58.alerts.arm(d, { inst: last.inst, sid: last.results[0].sid, sname: last.results[0].sname, dir: l.dir, entry: P.num(l.entry), stop: P.num(l.stop), target: P.num(l.target),
+    ref: last.close, group, confirm: E.orb.confirm, manual: true });
+  d.alerts = true; T58.store.save();
+  return 'Watching both sides of the range';
+}
+function untrack(id) {
+  T58.store.load();
+  const d = T58.store.get();
+  id ? T58.alerts.cancel(d, id) : T58.alerts.cancelAll(d);
+  T58.store.save();
+  return id ? 'Stopped that alert' : 'Stopped all alerts';
+}
+function setInstrument(i) { T58.store.load(); T58.store.setInstrument(i); last = null; return 'Instrument: ' + i; }
+function acceptInstrument(price) { T58.store.load(); const d = T58.store.get(); T58.store.acceptPrice(d.profile.instrument, +price); return 'Using ' + d.profile.instrument; }
+function useStrategy(id) { T58.store.load(); T58.store.get().strategyId = id; T58.store.save(); return 'Strategy changed'; }
+function toggleWatch(id) {
+  T58.store.load();
+  const d = T58.store.get(), on = (d.watchStrategies || []).includes(id);
+  d.watchStrategies = on ? d.watchStrategies.filter(x => x !== id) : [...(d.watchStrategies || []), id];
+  d.alerts = true; T58.store.save();
+  return on ? 'No longer alerting on it' : 'Alerting on it too';
+}
+function testAlert() {
+  T58.store.load();
+  const d = T58.store.get(), e = { title: 'T58 test alert', body: 'Entry alerts will look like this.' };
+  deliver(d, [e]);
+  return 'Test sent';
+}
 function forget() { T58.store.load(); const d = T58.store.get(); T58.history.forget(d, T58.history.keyOf(d.profile.instrument, d.profile.tf)); T58.store.save(); return 'Candle memory cleared for this chart'; }
 function setFollow(on) { T58.store.load(); T58.store.get().follow = !!on; T58.store.save(); return on ? 'Drawings follow the chart' : 'Drawings stay until you tap'; }
 function logTrade() {

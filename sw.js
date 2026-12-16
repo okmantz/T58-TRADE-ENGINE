@@ -1,5 +1,5 @@
-const CACHE = 't58-app-v6';
-const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/engine.js', 'js/strategy.js', 'js/dtr.js', 'js/guide.js', 'js/vision.js', 'js/axis.js', 'js/overlay.js', 'js/history.js', 'js/store.js', 'js/alerts.js', 'js/push.js', 'js/app.js', 'icons/logo.png', 'tradingview/t58_smc_suite.pine', 'tradingview/t58_orb_alerts.pine', 'tradingview/t58_levels_alerts.pine', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
+const CACHE = 't58-app-v7';
+const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/engine.js', 'js/strategy.js', 'js/dtr.js', 'js/guide.js', 'js/vision.js', 'js/axis.js', 'js/overlay.js', 'js/history.js', 'js/store.js', 'js/alerts.js', 'js/push.js', 'js/app.js', 'icons/logo.png', 'tradingview/t58_smc_suite.pine', 'tradingview/t58_orb_alerts.pine', 'tradingview/t58_levels_alerts.pine', 'tradingview/t58_watchlist_alerts.pine', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('t58-app') && n !== CACHE).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('notificationclick', (e) => {
