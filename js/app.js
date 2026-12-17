@@ -153,7 +153,7 @@
       /* every remembered candle has a screen x (off-screen ones too) and prices map back through the axis */
       const pr = scan.prep, sc = pr && pr.screen;
       map = { x: T.history.screenX(xs, scan.read.pitch, pr ? pr.offset : 0), y: pr && pr.mode !== 'screen' && sc ? (p) => H - (p - sc.b) / sc.m : (v) => H - v,
-        top: H * d.crop.t, left: cv.width * d.crop.l, right: cv.width * (1 - d.crop.r), unit: cv.width / Math.min(1100, Math.max(440, cv.width / 2.2)), price: pricer() };
+        top: H * d.crop.t, bottom: H * (1 - d.crop.b), left: cv.width * d.crop.l, right: cv.width * (1 - d.crop.r), unit: cv.width / Math.min(1100, Math.max(440, cv.width / 2.2)), price: pricer() };
     } else {
       const dpr = Math.min(3, window.devicePixelRatio || 1), cw = $('#wrap').clientWidth || 360, ch = Math.round(Math.min(560, Math.max(340, innerHeight * 0.55)));
       const zoom = $('#wrap').classList.contains('zoom') ? 2.2 : 1, W = cw * zoom;
@@ -299,6 +299,7 @@
         ${E.change ? `<p class="change"><b>${esc(E.change.from)} → ${esc(E.change.to)}</b> · ${esc(E.change.why)}</p>` : ''}
         ${scan.prep && scan.prep.note ? `<p class="note">${esc(scan.prep.note)}</p>` : ''}</div>`;
       if (E.plan) h += ticket(E, P);
+      if (E.verdict === 'WAIT' && T.knowledge.titlesFor(E, d.profile.instrument).length) h += '<div class="card"><details data-notes><summary>Why wait: from your playbook</summary><div id="notes"></div></details></div>';
       else if (E.orb && P) h += `<div class="card"><h2>Opening range</h2><div class="plan two"><div><span>${E.orb.forming ? 'HIGH SO FAR' : 'BUY ABOVE'}</span><b class="LONG">${P(E.orb.high)}</b></div><div><span>${E.orb.forming ? 'LOW SO FAR' : 'SELL BELOW'}</span><b class="SHORT">${P(E.orb.low)}</b></div></div>
         ${E.orb.forming ? '' : `<button class="primary wide" data-act="orb-alerts">Alert me on the breakout</button>`}</div>`;
       if (P && scan.kind === 'image') { const s = scaleOf(), last = scan.bars[scan.bars.length - 1].c;
@@ -425,6 +426,18 @@
       <div class="card"><h2>Your data</h2><p class="mute" style="margin-bottom:10px">Stored only on this device. Screenshots are never uploaded. Backups include your email token.</p><div class="row">${location.protocol === 'file:' ? '' : '<button class="sm" data-act="export">Export backup</button>'}<button class="sm" data-act="import">Import backup</button><button class="sm danger" data-act="reset">Reset all</button></div></div>
       <p class="mute center">Analysis only. It never places orders. Not financial advice.</p>`;
   }
+  const entry = (e) => `<details class="kb"><summary>${esc(e[1])}<small> · ${esc(e[0])}</small></summary><p>${esc(e[3])}</p></details>`;
+  /* playbook entries are loaded only when opened or searched */
+  function fillKB(box, pick) {
+    box.innerHTML = '<p class="mute">Loading…</p>';
+    T.knowledge.load().then(kb => { const list = pick(kb); box.innerHTML = list.length ? list.map(entry).join('') : '<p class="mute">No entry matches.</p>'; },
+      (e) => { box.innerHTML = `<p class="mute">${esc(e.message)}</p>`; });
+  }
+  function kbSearch() { const q = $('#kb-q').value.trim(), box = $('#kb-out'); if (!q) { box.innerHTML = ''; return; } fillKB(box, kb => T.knowledge.search(kb, q)); }
+  document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-notes]') && e.target.open && scan && scan.result)
+    fillKB($('#notes'), kb => T.knowledge.byTitle(kb, T.knowledge.titlesFor(scan.result.E, d.profile.instrument))); }, true);
+  let kbWait = 0;
+  document.addEventListener('input', (e) => { if (e.target.id === 'kb-q') { clearTimeout(kbWait); kbWait = setTimeout(() => { if ($('#kb-q')) kbSearch(); }, 250); } });
   function render() {
     const wrap = $('#wrap'), zoomed = wrap && wrap.classList.contains('zoom');
     view.innerHTML = { scan: scanView, resources: T.guide.resourcesView, strategies: strategiesView, alerts: alertsView, journal: journalView, settings: settingsView }[tab]();

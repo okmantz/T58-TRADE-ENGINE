@@ -136,7 +136,7 @@
     set('dtrH4', phase && phase !== 'unclear' ? 'pass' : 'wait', phase ? `${PHASES[phase]} (${picked ? K.h4.source + ', ' + age(K.h4.at, now) : 'estimated from this chart'})` :
       exec ? 'Show about 3 hours of candles, or pick the phase yourself' : 'Scan your M3 chart or pick the phase');
 
-    let leg = null, plan = null, signal = null, room = [];
+    let leg = null, plan = null, signal = null, room = [], spent = false;
     const a = closed.length ? A.atr[closed.length - 1] : 0;
     if (dir && exec && n >= 30) leg = displacement(closed, dir, A.atr);
 
@@ -188,7 +188,7 @@
         else if (stale) closeNote = 'That signal is old. Wait for a new one';
         else if (run > 0.5) closeNote = `Price ran ${run.toFixed(1)}R past entry. Do not chase`;
         const fresh = !stopped && !hit && !stale && run <= 0.5;
-        if (!fresh) signal = null;
+        if (!fresh) { signal = null; spent = true; }
         else if (room.length) {
           const target = room[0], half = (entry + target) / 2;
           plan = { dir, entry: entry * dir, stop: stop * dir, target: target * dir, risk, rr: (target - entry) / risk,
@@ -224,9 +224,17 @@
     else if (valid) reason = `All required steps pass. Enter on the next candle, stop beyond the ${direct ? 'touch' : 'confirmation'} candle, move stop to entry halfway.`;
     else if (!areas.length && h30.length < TUNE.m30Min) reason = 'Zoom out so the M3 chart shows about 3 hours (60+ candles, 120 is better). The M30 midpoints are built from this one chart.';
     else reason = firstOpen ? `${firstOpen.name}: ${firstOpen.note}.` : 'Wait.';
+    /* Levels to watch while the setup is still developing: the 0.50 entry, the leg origin as the stop and the leg
+       end as the target. Never a signal, and never shown once a setup is spent or invalidated. */
+    let watch = null;
+    if (!valid && !plan && leg && !invalid && !spent) {
+      const entry = leg.mid, stop = leg.origin - dir * TUNE.stopAtr * a, risk = (entry - stop) * dir, target = leg.end;
+      if (risk > 0) watch = { dir, entry, stop, target, risk, rr: (target - entry) * dir / risk, partial: (entry + target) / 2,
+        beAt: (entry + target) / 2, breakeven: null, market: false, watch: true };
+    }
     return {
       verdict: valid ? (dir === 1 ? 'LONG' : 'SHORT') : 'WAIT', grade: valid ? (bonus >= 2 ? 'A' : bonus === 1 ? 'B' : 'C') : null,
-      dir, rules, passed, total: req.length, bonus, plan: valid ? plan : null, reason, phase: phase ? 'H4 ' + PHASES[phase] + (picked ? '' : ' (est.)') : 'H4 not assessed',
+      dir, rules, passed, total: req.length, bonus, plan: valid ? plan : watch, reason, phase: phase ? 'H4 ' + PHASES[phase] + (picked ? '' : ' (est.)') : 'H4 not assessed',
       tag: dir ? word + ' macro' : null, candles: n,
       dtr: { leg: leg && !invalid ? leg : null, areas, price: last.c, phase: phase || null, phaseSource: picked ? 'you' : phase ? 'chart' : null, m30: h30.length }
     };

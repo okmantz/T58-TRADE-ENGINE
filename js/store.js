@@ -85,6 +85,8 @@
   }
   /* point values per 1.00 of price */
   const INSTRUMENTS = { MES: 5, ES: 50, MNQ: 2, NQ: 20, MGC: 10, GC: 100, M2K: 5, RTY: 50, MYM: 0.5, YM: 5, MCL: 100, CL: 1000, Other: 1 };
+  /* round trip in price points: one tick of slippage each side plus commission */
+  const cost = (i) => TICKS[i] ? 2 * TICKS[i] + (/^M/.test(i) ? 1.24 : 4.5) / INSTRUMENTS[i] : null;
   function contracts(plan, price) { const p = data.profile; if (!price) return null;
     const risk = Math.abs(price(plan.entry) - price(plan.stop)), budget = p.account * p.riskPct / 100, per = risk * INSTRUMENTS[p.instrument];
     return { qty: per > 0 ? Math.floor(budget / per) : 0, budget, per, points: risk }; }
@@ -93,7 +95,7 @@
       if (!n.before) return 'blocked'; if (m < +n.before.slice(0, 2) * 60 + +n.before.slice(3)) return 'blocked'; }
     return confirmed === d ? 'clear' : 'unconfirmed'; }
   T.store = { load, save, reset, replace, get: () => data, strategies, strategy, watched, pricer, today, INSTRUMENTS, contracts, newsState,
-    mismatch, rememberPrice, acceptPrice, setInstrument };
+    mismatch, rememberPrice, acceptPrice, setInstrument, cost };
 
   /* One analysis path shared by the app and the Android overlay. */
   T.run = function (bars, opts) {
@@ -110,7 +112,7 @@
     if (tf === '15' && A.main.bias && opts.remember !== false) { d.bias[inst] = { dir: A.main.bias, at: now }; save(); }
     const st = strategy(), remember = opts.remember !== false;
     const ctx = { tf: opts.demo && st.type === 'dtr' ? '3' : tf, bias, now, orb: d.orb, dtr, inst, remember: remember && !opts.demo,
-      budget: d.profile.account * d.profile.riskPct / 100, pointValue: INSTRUMENTS[inst],
+      budget: d.profile.account * d.profile.riskPct / 100, pointValue: INSTRUMENTS[inst], cost: cost(inst),
       toPrice: sc ? (v) => sc.b + sc.m * v : null, toBar: sc ? (p) => (p - sc.b) / sc.m : null, timed: bars[0] && bars[0].t != null, news: opts.demo ? 'clear' : newsState(now, d.newsOk) };
     const E = T.evaluate(A, st, ctx);
     /* the other watched strategies read the same candles; only alerts use their results */

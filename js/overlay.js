@@ -153,10 +153,18 @@
     const placed = [];
     for (const t of tags.sort((a, b) => b.pri - a.pri)) {
       const h = t.size * 1.55; let ty = t.y;
+      /* a level outside the visible chart keeps its pill on the edge, with an arrow toward the real level */
+      if (map.top != null && ty < map.top + h / 2) { ty = map.top + h / 2; t.s = '▲ ' + t.s; t.y = ty; }
+      else if (map.bottom != null && ty > map.bottom - h / 2) { ty = map.bottom - h / 2; t.s = '▼ ' + t.s; t.y = ty; }
       for (let k = 0; k < 12; k++) {
         const hit = placed.find(q => Math.abs(q.y - ty) < (q.h + h) / 2);
         if (!hit) break;
-        ty = hit.y + (t.y >= hit.y ? 1 : -1) * ((hit.h + h) / 2 + unit);
+        const gap = (hit.h + h) / 2 + unit;
+        let side = t.y >= hit.y ? 1 : -1;
+        /* at the chart edge, stack the other way instead of leaving the screen */
+        if (map.bottom != null && hit.y + side * gap > map.bottom - h / 2) side = -1;
+        else if (map.top != null && hit.y + side * gap < map.top + h / 2) side = 1;
+        ty = hit.y + side * gap;
       }
       placed.push({ y: Math.round(ty), h, w: t.size * (t.s.length * CHAR + 1), s: t.s, color: t.color, size: t.size });
     }
@@ -197,6 +205,15 @@
       rows.push({ s: E.phase, color: '#9aa4bd', size: 9 });
       rows.push({ s: `${E.dtr.areas.length} M30 area${E.dtr.areas.length === 1 ? '' : 's'}`, color: C.gold, size: 9 });
     }
+    /* the ticket in numbers, and what is still missing */
+    if (p) {
+      const size = map.price && T.store && set.profile ? T.store.contracts(p, map.price.num) : null;
+      rows.push({ s: `1:${p.rr.toFixed(1)}` + (size ? ` · ${size.qty} ${set.profile.instrument} · $${Math.round(size.qty * size.per)}` : ''), color: '#dbe4ff', size: 9 });
+      if (set.showPlan === false) rows.push({ s: 'Plan lines are off', color: '#ffc861', size: 9 });
+    }
+    if (E.verdict === 'WAIT') for (const r of (E.rules || []).filter(r => r.required && r.status !== 'pass' && r.status !== 'na').slice(0, 2))
+      rows.push({ s: 'Needs: ' + r.name, color: '#ffc861', size: 9 });
+    if (!map.price) rows.push({ s: 'Prices not read: set prices', color: '#ff5d73', size: 9 });
     const padX = 7 * unit, padY = 6 * unit, gap = 3 * unit;
     const w = Math.max(...rows.map(r => r.s.length * r.size * unit * CHAR)) + padX * 2;
     let yy = map.top + 6 * unit + padY;

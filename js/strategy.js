@@ -7,6 +7,7 @@
     trigger: { name: 'M1–M5 CHoCH / BOS with bias', hint: 'Fresh break on the entry chart' },
     zone: { name: 'M1–M5 OB or FVG entry', hint: 'Unmitigated zone to enter from' },
     rr: { name: 'Reward meets minimum R', hint: 'Target is the opposing swing extreme' },
+    cost: { name: 'Costs small next to the stop', hint: 'Commission and slippage at most 10% of the stop distance' },
     window: { name: 'Inside execution window', hint: 'New York time' },
     news: { name: 'News is clear', hint: 'No CPI / NFP / FOMC session' },
     pd: { name: 'Premium / discount (50%+)', hint: 'Longs in discount, shorts in premium' },
@@ -40,19 +41,19 @@
   };
   const PRESETS = [
     { id: 'm15pro', name: 'M15 Pro Trend Intraday', builtin: true, desc: 'Your playbook: M15 bias, POI or sweep, M1–M5 entry, 1:3 minimum.',
-      rules: { bias: 'req', aoi: 'req', trigger: 'req', zone: 'req', rr: 'req', window: 'req', news: 'req', pd: 'bonus', fib: 'bonus', ema: 'bonus', phase: 'bonus', idm: 'bonus' },
+      rules: { bias: 'req', aoi: 'req', trigger: 'req', zone: 'req', rr: 'req', cost: 'req', window: 'req', news: 'req', pd: 'bonus', fib: 'bonus', ema: 'bonus', phase: 'bonus', idm: 'bonus' },
       minRR: 3, from: '02:00', to: '10:00' },
     { id: 'dtr', type: 'dtr', name: 'DTR Method', builtin: true, desc: 'Macro direction, then one M3 screenshot: H4 phase, M30 body midpoints, M3 displacement and 0.50 entry.',
       rules: { dtrMacro: 'req', dtrNews: 'req', dtrH4: 'req', dtrM30: 'req', dtrDisp: 'req', dtrRetrace: 'req', dtrClose: 'req', dtrRoom: 'req', dtrBreak: 'bonus', dtrSupport: 'bonus', dtrOverlap: 'bonus' },
       minRR: 1, from: '00:00', to: '23:59' },
     { id: 'mslsd', name: 'MS-LSD Confirmation', builtin: true, desc: 'Your MS-LSD playbook: bias, internal liquidity swept, unmitigated zone that broke structure, then a lower-timeframe CHoCH. 1:3 minimum. Experimental: it lost on MES and MNQ in a short backtest, so paper-trade it first.',
-      rules: { bias: 'req', idm: 'req', zone: 'req', bos: 'req', trigger: 'req', rr: 'req', news: 'req', aoi: 'bonus', pd: 'bonus', fib: 'bonus', window: 'bonus' },
+      rules: { bias: 'req', idm: 'req', zone: 'req', bos: 'req', trigger: 'req', rr: 'req', cost: 'req', news: 'req', aoi: 'bonus', pd: 'bonus', fib: 'bonus', window: 'bonus' },
       minRR: 3, from: '02:00', to: '11:00' },
     { id: 'sweep', name: 'Session Sweep Reversal', builtin: true, desc: 'Sweep, structure shift, zone entry.',
-      rules: { sweep: 'req', trigger: 'req', zone: 'req', rr: 'req', window: 'req', news: 'req', pd: 'bonus', bos: 'bonus', idm: 'bonus' },
+      rules: { sweep: 'req', trigger: 'req', zone: 'req', rr: 'req', cost: 'req', window: 'req', news: 'req', pd: 'bonus', bos: 'bonus', idm: 'bonus' },
       minRR: 2, from: '02:00', to: '11:00' },
     { id: 'emapb', name: 'EMA Trend Pullback', builtin: true, desc: 'Trend continuation from the 20/50 EMA.',
-      rules: { emacross: 'req', zone: 'req', rr: 'req', trend200: 'bonus', ema: 'bonus', rsi: 'bonus' },
+      rules: { emacross: 'req', zone: 'req', rr: 'req', cost: 'req', trend200: 'bonus', ema: 'bonus', rsi: 'bonus' },
       minRR: 2, from: '00:00', to: '23:59' },
     { id: 'orb', type: 'orb', name: 'Classic ORB', builtin: true, desc: 'Opening range breakout: trade the first break of the New York open range.',
       rules: { orbRange: 'req', orbBreak: 'req', orbFresh: 'req', orbRisk: 'req', window: 'req', news: 'req', orbCandle: 'bonus', orbDay: 'bonus', orbVol: 'bonus', emacross: 'bonus', trend200: 'bonus', rsi: 'bonus' },
@@ -86,6 +87,7 @@
     if (on('idm')) L.add('internal');
     return { name: S.name + ' indicator', layers: [...L] };
   }
+  const MAX_COST = 0.1;   /* round-trip cost as a share of the stop distance */
   const hm = (s) => +s.slice(0, 2) * 60 + +s.slice(3, 5);
 
   function inWindow(s, now) { const m = T.ny(now).min, a = hm(s.from), b = hm(s.to); return a <= b ? m >= a && m < b : m >= a || m < b; }
@@ -220,7 +222,8 @@
     const guess = dir || A.main.bias || 0;
 
     const fresh = (i, k) => i >= n - k;
-    const sweep = [...A.liq.sweeps].reverse().find(s => s.dir === guess && fresh(s.i, 40));
+    /* a sweep only counts while it holds: a later close back beyond the level is acceptance, not a sweep */
+    const sweep = [...A.liq.sweeps].reverse().find(s => s.dir === guess && fresh(s.i, 40) && !b.slice(s.i + 1).some(x => (x.c - s.price) * guess < 0));
     const trigger = [...A.main.events, ...A.internal.events].filter(e => e.dir === guess && fresh(e.i, 20)).sort((x, y) => y.i - x.i)[0];
 
     /* entry zone: nearest live OB/FVG on the correct side */
@@ -273,6 +276,10 @@
       zone ? `Nearest ${zone.kind} is ${(dist(zone) / a).toFixed(1)} ATR away: watch it` : 'No live zone nearby');
 
     set('rr', plan && plan.rr >= S.minRR ? 'pass' : 'fail', plan ? `1:${plan.rr.toFixed(1)} (need 1:${S.minRR})` : 'No trade plan yet');
+    const stopSize = plan && ctx.toPrice ? Math.abs(ctx.toPrice(plan.risk) - ctx.toPrice(0)) : 0;
+    const share = stopSize && ctx.cost ? ctx.cost / stopSize : null;
+    set('cost', share == null ? 'na' : share <= MAX_COST ? 'pass' : 'fail',
+      share == null ? 'Needs a readable price scale' : `Costs are ${Math.round(share * 100)}% of the stop (limit ${MAX_COST * 100}%)`);
     set('window', inWindow(S, ctx.now) ? 'pass' : 'fail', `${S.from}–${S.to} ET`);
     set('news', ctx.news === 'clear' ? 'pass' : ctx.news === 'blocked' ? 'fail' : 'wait',
       ctx.news === 'clear' ? 'Confirmed clear' : ctx.news === 'blocked' ? 'News day on your calendar' : 'Tap “News is clear” after checking');
@@ -301,11 +308,13 @@
     set('phase', A.main.bias === guess && A.main.streak >= 1 ? 'pass' : 'fail', T.phase(A.main));
 
     const rules = Object.keys(S.rules).filter(k => R[k] && S.rules[k] !== 'off').map(k => ({ ...R[k], name: RULES[k].name, required: S.rules[k] === 'req' }));
-    const req = rules.filter(x => x.required), passed = req.filter(x => x.status === 'pass').length;
+    /* an unknown cost (no price scale) does not block: there are no price levels to trade then either */
+    const met = (x) => x.status === 'pass' || (x.key === 'cost' && x.status === 'na');
+    const req = rules.filter(x => x.required), passed = req.filter(met).length;
     const bonus = rules.filter(x => !x.required && x.status === 'pass').length;
     const enough = n >= 30;
-    const valid = enough && !!plan && !plan.far && !!dir && req.every(x => x.status === 'pass');
-    const missing = req.filter(x => x.status !== 'pass');
+    const valid = enough && !!plan && !plan.far && !!dir && req.every(met);
+    const missing = req.filter(x => !met(x));
     return {
       verdict: valid ? (plan.dir === 1 ? 'LONG' : 'SHORT') : 'WAIT',
       grade: valid ? (bonus >= 2 ? 'A' : bonus === 1 ? 'B' : 'C') : null,
