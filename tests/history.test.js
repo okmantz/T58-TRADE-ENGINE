@@ -5,6 +5,8 @@ const mem = {};
 global.localStorage = { getItem: (k) => mem[k] || null, setItem: (k, v) => { mem[k] = v; } };
 for (const f of ['engine', 'strategy', 'dtr', 'store', 'history', 'alerts']) require('../js/' + f + '.js');
 const T = global.T58;
+/* these synthetic markets are tiny next to real trading costs; the cost rule has its own tests in accuracy.test.js */
+for (const s of T.PRESETS) delete s.rules.cost;
 
 /* 400 fifteen-minute candles of a market that swings up and down */
 const ms = 15 * 60e3, end = Date.UTC(2026, 11, 11, 15, 0);

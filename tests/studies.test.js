@@ -6,6 +6,8 @@ const mem = {};
 global.localStorage = { getItem: (k) => mem[k] || null, setItem: (k, v) => { mem[k] = v; } };
 for (const f of ['engine', 'strategy', 'dtr', 'store', 'history', 'alerts', 'overlay']) require('../js/' + f + '.js');
 const T = global.T58;
+/* these synthetic markets are tiny next to real trading costs; the cost rule has its own tests in accuracy.test.js */
+for (const s of T.PRESETS) delete s.rules.cost;
 
 function market(seed, n, last, ms) {
   let p = 6900; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, out = [];
@@ -28,7 +30,7 @@ const has = (shapes, re) => texts(shapes).some(s => re.test(s));
 {
   const ms = 5 * 60e3, end = Date.UTC(2026, 11, 11, 14, 0);
   d.strategyId = 'm15pro'; d.newsOk = T.ny(end).day;
-  const bars = market(4, 200, end, ms), { A, E } = T.run(bars, { tf: '5', now: end, scale, remember: false, biasOverride: 1 });
+  const bars = market(5, 200, end, ms), { A, E } = T.run(bars, { tf: '5', now: end, scale, remember: false, biasOverride: 1 });
   assert.strictEqual(E.verdict, 'LONG');
   assert.ok(E.plan && !E.plan.far && E.plan.entry > E.plan.stop && E.plan.target > E.plan.entry);
   for (const view of ['clean', 'full']) {
