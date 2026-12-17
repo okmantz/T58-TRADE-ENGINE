@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['android/**', 'js/**', '*.html', 'styles.css', '.github/workflows/android.yml']
+    paths: ['android/**', 'js/**', 'knowledge/**', '*.html', 'styles.css', '.github/workflows/android.yml']
 jobs:
   apk:
     runs-on: ubuntu-latest
