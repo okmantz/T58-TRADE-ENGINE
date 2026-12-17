@@ -45,7 +45,7 @@ function scan(dataUrl, o) {
       const sc = prep.screen, H = img.height;
       const x = T58.history.screenX(r.xs, r.pitch, prep.offset);
       const y = prep.mode === 'screen' || !sc ? (v) => H - v : (p) => H - (p - sc.b) / sc.m;
-      const shapes = T58.overlay.build(A, E, d, { x, y, top: H * d.crop.t, left: img.width * d.crop.l, right: img.width * (1 - d.crop.r), unit: Math.min(img.width, H) / 420, price: P });
+      const shapes = T58.overlay.build(A, E, d, { x, y, top: H * d.crop.t, bottom: H * (1 - d.crop.b), left: img.width * d.crop.l, right: img.width * (1 - d.crop.r), unit: Math.min(img.width, H) / 420, price: P });
       const events = d.alerts ? T58.alerts.check(d, { results, inst, price: P, bars, now }) : [];
       S.save();
       deliver(d, events);

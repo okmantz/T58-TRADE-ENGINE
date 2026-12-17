@@ -94,6 +94,25 @@ The engine replayed on TradingView futures candles (Aug–Dec 2026, 15-minute ba
 
 M15 Pro (5-minute bars, 14–24 trades) lost in both versions. MS-LSD lost on MES and MNQ and gained on MGC (11–21 trades). The replay is simplified (no news filter, approximate M15 bias) and the samples are too small to prove anything either way. **Nothing here has a demonstrated edge. Forward-test on paper or sim first.**
 
+## Knowledge base
+`knowledge/` holds 2,900 entries in 9 packs. **Library → Knowledge base** searches them, and a WAIT shows **Why wait: from your playbook** with the entries for the rules that are not met. After editing a pack run `node tools/build-knowledge.js`. These are public if the repo or site is public.
+
+## Two filters on zone strategies
+- **Costs small next to the stop:** commission ($1.24 micro, $4.50 full) plus one tick of slippage each side must be at most 10% of the stop. On MES that means a stop of about 7.5 points or more, so most M1 setups are now refused. Change `MAX_COST` in `js/strategy.js`. Strategies you built yourself do not use it unless you switch the rule on.
+- **A sweep must hold:** once price closes back beyond the swept level, the sweep no longer counts.
+
+### Replay after these filters
+5-minute MES, MNQ and MGC futures, about Oct–Dec 2026, costs included, all six samples added together:
+
+| Strategy | Before | After |
+|---|---|---|
+| M15 Pro Trend | 109 trades, −72R | 28 trades, +7R |
+| Session Sweep | 265 trades, −70R | 57 trades, +24R |
+| EMA Pullback | 866 trades, −76R | 649 trades, −4R |
+| MS-LSD | 89 trades, −9R | 43 trades, −1R |
+
+**This is not evidence of an edge.** The samples are small, a few large winners carry the totals, and the two filters were chosen after looking at this same data. ORB and DTR are unchanged (DTR cannot be replayed without your macro calls). Replay your own candles with `node tools/replay.js MES candles.json`.
+
 ## DTR Method
 Pick **DTR Method** under Strategies. Set the macro direction and news (your call), then take **one M3 screenshot** showing about 3 hours or more (60+ candles; 120 is better). T58 builds the M30 body-midpoint areas from that chart's own candles, estimates the H4 phase from the last 4 hours, finds the M3 displacement and waits for the 0.50 retrace with a closed confirmation candle. You can override the H4 phase or add extra midpoints under Advanced. The H4 phase is an estimate because an M3 chart cannot contain real H4 candles. M30 levels need a readable price scale. DTR alerts work only while T58 is watching the chart; there is no DTR TradingView script.
 
@@ -128,4 +147,4 @@ The lookback numbers, stop buffer (0.15 ATR, minimum stop 0.5 ATR) and target ch
 The structure engine ports your Pine script. Lull and Frank sweeps are tagged by the time of the sweep.
 
 ## Tests
-`node tests/engine.test.js && node tests/dtr.test.js && node tests/history.test.js && node tests/alerts.test.js && node tests/studies.test.js`
+`node tests/engine.test.js && node tests/dtr.test.js && node tests/history.test.js && node tests/alerts.test.js && node tests/studies.test.js && node tests/vision.test.js && node tests/accuracy.test.js`

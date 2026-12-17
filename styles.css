@@ -165,3 +165,8 @@ button.pill{min-height:34px;padding:4px 12px;border-radius:99px;font-size:12px;m
 .watch>div{flex:1;min-width:0}.watch small,.block{display:block;color:var(--mute);font-size:12.5px;margin-top:2px}
 button.watching{color:var(--accent);border-color:rgba(90,209,255,.5);background:rgba(90,209,255,.1)}
 input:disabled,select:disabled{opacity:.55}
+
+/* knowledge base entries */
+.kb{border-top:1px solid rgba(255,255,255,.08);padding:8px 0}
+.kb summary small{opacity:.55}
+.kb p{margin-top:6px}
